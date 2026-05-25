@@ -24,11 +24,11 @@ final class ImageCache {
     }
 
     func imageURL(for image: CopyImage) throws -> URL {
-        try cacheDirectoryURL().appendingPathComponent("image-\(image.id).\(fileExtension(for: image))")
+        try cacheDirectoryURL().appendingPathComponent(Self.cacheFileName(prefix: "image", imageID: image.id, fileExtension: Self.fileExtension(for: image)))
     }
 
     func thumbnailURL(for image: CopyImage) throws -> URL {
-        try cacheDirectoryURL().appendingPathComponent("thumb-\(image.id).\(fileExtension(for: image))")
+        try cacheDirectoryURL().appendingPathComponent(Self.cacheFileName(prefix: "thumb", imageID: image.id, fileExtension: "webp"))
     }
 
     func recentTextItems(from items: [CopyItem], limit: Int = 200) -> [CopyItem] {
@@ -49,23 +49,18 @@ final class ImageCache {
     func evictImages(keeping imageIds: Set<String>) throws {
         let directoryURL = try cacheDirectoryURL()
         let files = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
+        let cacheKeys = Set(imageIds.map(Self.safeCacheKey(for:)))
 
-        for fileURL in files where shouldEvict(fileURL: fileURL, keeping: imageIds) {
+        for fileURL in files where shouldEvict(fileURL: fileURL, keepingCacheKeys: cacheKeys) {
             try fileManager.removeItem(at: fileURL)
         }
     }
 
-    private func shouldEvict(fileURL: URL, keeping imageIds: Set<String>) -> Bool {
-        let name = fileURL.deletingPathExtension().lastPathComponent
-        let prefixes = ["image-", "thumb-"]
-        guard let prefix = prefixes.first(where: { name.hasPrefix($0) }) else {
-            return false
-        }
-        let imageId = String(name.dropFirst(prefix.count))
-        return !keeping.contains(imageId)
+    static func cacheFileName(prefix: String, imageID: String, fileExtension: String) -> String {
+        "\(prefix)-\(safeCacheKey(for: imageID)).\(safeFileExtension(fileExtension))"
     }
 
-    private func fileExtension(for image: CopyImage) -> String {
+    static func fileExtension(for image: CopyImage) -> String {
         let fromName = URL(fileURLWithPath: image.fileName).pathExtension
         if isSafeFileExtension(fromName) {
             return fromName.lowercased()
@@ -78,12 +73,33 @@ final class ImageCache {
             return "png"
         case "image/gif":
             return "gif"
+        case "image/webp":
+            return "webp"
         default:
             return "bin"
         }
     }
 
-    private func isSafeFileExtension(_ value: String) -> Bool {
+    private func shouldEvict(fileURL: URL, keepingCacheKeys: Set<String>) -> Bool {
+        let name = fileURL.deletingPathExtension().lastPathComponent
+        let prefixes = ["image-", "thumb-"]
+        guard let prefix = prefixes.first(where: { name.hasPrefix($0) }) else {
+            return false
+        }
+        let cacheKey = String(name.dropFirst(prefix.count))
+        return !keepingCacheKeys.contains(cacheKey)
+    }
+
+    private static func safeCacheKey(for value: String) -> String {
+        let encoded = value.utf8.map { String(format: "%02x", $0) }.joined()
+        return encoded.isEmpty ? "empty" : encoded
+    }
+
+    private static func safeFileExtension(_ value: String) -> String {
+        isSafeFileExtension(value) ? value.lowercased() : "bin"
+    }
+
+    private static func isSafeFileExtension(_ value: String) -> Bool {
         !value.isEmpty && value.allSatisfy { character in
             character.isLetter || character.isNumber
         }

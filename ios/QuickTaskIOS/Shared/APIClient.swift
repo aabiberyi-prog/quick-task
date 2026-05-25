@@ -35,10 +35,10 @@ final class APIClient {
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(baseURL: URL, token: String?) {
+    init(baseURL: URL, token: String?, session: URLSession = .shared) {
         self.baseURL = baseURL
         self.token = token
-        self.session = .shared
+        self.session = session
         self.encoder = JSONEncoder()
         self.decoder = JSONDecoder()
         self.decoder.keyDecodingStrategy = .convertFromSnakeCase

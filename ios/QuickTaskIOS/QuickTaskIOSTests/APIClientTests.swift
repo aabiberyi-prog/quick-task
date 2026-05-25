@@ -57,4 +57,80 @@ final class APIClientTests: XCTestCase {
 
         XCTAssertEqual(try client.decodePairToken(from: data), "qt_token")
     }
+
+    func testHTTPErrorThrowsStatusAndBody() async throws {
+        let session = makeMockSession { request in
+            let response = HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: 503,
+                httpVersion: nil,
+                headerFields: nil
+            )!
+            return (response, Data("service unavailable".utf8))
+        }
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test", session: session)
+
+        do {
+            _ = try await client.listCopyItems()
+            XCTFail("Expected HTTP status error")
+        } catch let error as APIClientError {
+            XCTAssertEqual(error, .httpStatus(503, "service unavailable"))
+        }
+    }
+
+    func testInvalidURLResponseThrowsInvalidResponse() async throws {
+        let session = makeMockSession { request in
+            (URLResponse(url: try XCTUnwrap(request.url), mimeType: nil, expectedContentLength: 0, textEncodingName: nil), Data())
+        }
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test", session: session)
+
+        do {
+            _ = try await client.listCopyItems()
+            XCTFail("Expected invalid response error")
+        } catch let error as APIClientError {
+            XCTAssertEqual(error, .invalidResponse)
+        }
+    }
+
+    private func makeMockSession(handler: @escaping (URLRequest) throws -> (URLResponse, Data)) -> URLSession {
+        MockURLProtocol.requestHandler = handler
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+}
+
+private final class MockURLProtocol: URLProtocol {
+    static var requestHandler: ((URLRequest) throws -> (URLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        true
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+        request
+    }
+
+    override func startLoading() {
+        guard let requestHandler = Self.requestHandler else {
+            client?.urlProtocol(self, didFailWithError: APIClientTestError.missingRequestHandler)
+            return
+        }
+
+        do {
+            let (response, data) = try requestHandler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {
+    }
+}
+
+private enum APIClientTestError: Error {
+    case missingRequestHandler
 }
