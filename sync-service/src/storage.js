@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import sharp from 'sharp';
 
@@ -59,4 +59,19 @@ export async function readStoredFile(imageRoot, relativePath) {
   }
 
   return readFile(filePath);
+}
+
+export async function cleanupStoredFiles(imageRoot, relativePaths) {
+  await Promise.all(
+    relativePaths.filter(Boolean).map(async (relativePath) => {
+      const root = resolve(imageRoot);
+      const filePath = resolve(imageRoot, relativePath);
+      const pathWithinRoot = relative(root, filePath);
+      if (pathWithinRoot.startsWith('..') || isAbsolute(pathWithinRoot)) {
+        return;
+      }
+
+      await rm(filePath, { force: true });
+    }),
+  );
 }

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { nanoid } from 'nanoid';
 import sharp from 'sharp';
 import {
+  cleanupStoredFiles,
   imageExtensionForMime,
   readStoredFile,
   sanitizeFileName,
@@ -24,6 +25,18 @@ function nextIso(db) {
   const current = Math.max(Date.now(), databaseTimestamp || 0, lastTimestamp) + 1;
   lastTimestamp = current;
   return new Date(lastTimestamp).toISOString();
+}
+
+function isStrictBase64(value) {
+  return /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value);
+}
+
+function imageFormatForMime(mimeType) {
+  if (mimeType === 'image/jpeg' || mimeType === 'image/jpg') {
+    return 'jpeg';
+  }
+
+  return imageExtensionForMime(mimeType);
 }
 
 function toImage(row) {
@@ -75,6 +88,9 @@ export async function registerImageRoutes(app) {
     if (typeof dataBase64 !== 'string' || dataBase64.length === 0) {
       return reply.code(400).send({ error: 'dataBase64 is required' });
     }
+    if (!isStrictBase64(dataBase64)) {
+      return reply.code(400).send({ error: 'dataBase64 must be valid base64' });
+    }
 
     const imageCount = app.db.prepare('SELECT COUNT(*) AS count FROM copy_images WHERE copy_item_id = ?').get(item.id).count;
     if (imageCount >= app.config.maxImagesPerItem) {
@@ -92,42 +108,52 @@ export async function registerImageRoutes(app) {
     } catch {
       return reply.code(400).send({ error: 'Invalid image data' });
     }
+    if (metadata.format !== imageFormatForMime(mimeType)) {
+      return reply.code(400).send({ error: 'Image data does not match mimeType' });
+    }
 
     const imageId = nanoid();
     const createdAt = nextIso(app.db);
     const safeFileName = sanitizeFileName(fileName);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
-    const storagePath = await writeImageFile({
-      imageRoot: app.config.imageRoot,
-      itemId: item.id,
-      imageId,
-      mimeType,
-      bytes,
-    });
-    const thumbnailPath = await writeThumbnail({ imageRoot: app.config.imageRoot, imageId, bytes });
-
-    app.db.transaction(() => {
-      app.db.prepare(`
-        INSERT INTO copy_images (
-          id, copy_item_id, file_name, mime_type, size_bytes, width, height, sha256, storage_path, thumbnail_path, created_at
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
+    let storagePath;
+    let thumbnailPath;
+    try {
+      storagePath = await writeImageFile({
+        imageRoot: app.config.imageRoot,
+        itemId: item.id,
         imageId,
-        item.id,
-        safeFileName,
         mimeType,
-        bytes.length,
-        metadata.width ?? null,
-        metadata.height ?? null,
-        sha256,
-        storagePath,
-        thumbnailPath,
-        createdAt,
-      );
-      app.db.prepare('UPDATE copy_items SET updated_at = ? WHERE id = ?').run(createdAt, item.id);
-      insertChange(app, item.id, createdAt);
-    })();
+        bytes,
+      });
+      thumbnailPath = await writeThumbnail({ imageRoot: app.config.imageRoot, imageId, bytes });
+
+      app.db.transaction(() => {
+        app.db.prepare(`
+          INSERT INTO copy_images (
+            id, copy_item_id, file_name, mime_type, size_bytes, width, height, sha256, storage_path, thumbnail_path, created_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          imageId,
+          item.id,
+          safeFileName,
+          mimeType,
+          bytes.length,
+          metadata.width ?? null,
+          metadata.height ?? null,
+          sha256,
+          storagePath,
+          thumbnailPath,
+          createdAt,
+        );
+        app.db.prepare('UPDATE copy_items SET updated_at = ? WHERE id = ?').run(createdAt, item.id);
+        insertChange(app, item.id, createdAt);
+      })();
+    } catch (error) {
+      await cleanupStoredFiles(app.config.imageRoot, [storagePath, thumbnailPath]);
+      throw error;
+    }
 
     return reply.code(201).send(toImage(getImage(app, imageId)));
   });
