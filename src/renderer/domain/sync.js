@@ -16,6 +16,10 @@ export function isSyncPaired(settings) {
   return Boolean(settings?.deviceToken?.trim());
 }
 
+export function copyItemSyncFailureMessage() {
+  return '同步失败，本地更改已保存';
+}
+
 function timestamp(value) {
   const parsed = Date.parse(value ?? '');
   return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;

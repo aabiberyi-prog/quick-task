@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardFingerprint, isSyncPaired, mergeCopyItems, shouldUploadClipboard } from './sync.js';
+import {
+  clipboardFingerprint,
+  copyItemSyncFailureMessage,
+  isSyncPaired,
+  mergeCopyItems,
+  shouldUploadClipboard,
+} from './sync.js';
 
 test('mergeCopyItems keeps last-write-wins item by updatedAt', () => {
   const local = [{ id: 'copy-1', title: '本地', updatedAt: '2026-05-22T01:00:00.000Z' }];
@@ -59,6 +65,10 @@ test('isSyncPaired requires a non-empty device token', () => {
   assert.equal(isSyncPaired({ deviceToken: ' qt_token ' }), true);
   assert.equal(isSyncPaired({ deviceToken: ' ' }), false);
   assert.equal(isSyncPaired({}), false);
+});
+
+test('copyItemSyncFailureMessage makes local save outcome clear', () => {
+  assert.match(copyItemSyncFailureMessage(), /本地更改已保存/);
 });
 
 test('clipboardFingerprint scopes image identity by source', () => {

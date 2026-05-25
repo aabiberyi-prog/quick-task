@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Flex, Layout, Segmented, Slider, Typography, message } from 'antd';
+import { invoke } from '@tauri-apps/api/core';
 import { Image as TauriImage } from '@tauri-apps/api/image';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { writeHtml, writeImage, writeText } from '@tauri-apps/plugin-clipboard-manager';
@@ -13,7 +14,7 @@ import CopyItemEditor from './components/CopyItemEditor';
 import SyncSettings from './components/SyncSettings';
 import { copyApi, settingsApi, syncApi, taskApi } from './tauri-api';
 import { reorderCopyItems, sortCopyItems } from './domain/copy';
-import { isSyncPaired } from './domain/sync';
+import { copyItemSyncFailureMessage, isSyncPaired } from './domain/sync';
 import { sortTasks } from './domain/tasks';
 
 const { Content } = Layout;
@@ -409,13 +410,13 @@ function App() {
     }
   };
 
-  const syncCopyItemsAfterLocalChange = async () => {
+  const syncCopyItemsAfterLocalChange = async ({ pushCopyItemOrder = false } = {}) => {
     if (!isSyncPaired(syncSettings)) {
       return;
     }
 
     try {
-      await syncApi.syncNow();
+      await invoke('sync_now', { pushCopyItemOrder });
       const [items, nextSettings] = await Promise.all([
         copyApi.list(),
         syncApi.getSettings(),
@@ -429,7 +430,9 @@ function App() {
       }));
     } catch (error) {
       console.warn('Copy item sync failed after local change', error);
-      setSyncStatus((current) => ({ ...current, connected: false, error: '同步失败' }));
+      const failureMessage = copyItemSyncFailureMessage();
+      setSyncStatus((current) => ({ ...current, connected: false, error: failureMessage }));
+      message.warning(failureMessage);
     }
   };
 
@@ -466,7 +469,7 @@ function App() {
       const nextItems = reorderCopyItems(copyItems, ids);
       await copyApi.reorder(ids);
       setCopyItems(nextItems);
-      void syncCopyItemsAfterLocalChange();
+      void syncCopyItemsAfterLocalChange({ pushCopyItemOrder: true });
     } catch (error) {
       console.error('Failed to reorder copy items', error);
       message.error('复制内容排序失败');

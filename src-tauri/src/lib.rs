@@ -90,6 +90,7 @@ struct SyncSettings {
     device_token: Option<String>,
     auto_clipboard_sync: bool,
     last_sync_at: Option<String>,
+    #[serde(default)]
     last_change_id: Option<i64>,
 }
 
@@ -753,6 +754,18 @@ fn should_push_local_copy_item(local: &CopyItem, remote: &RemoteCopyItem) -> boo
     }
 }
 
+fn remote_copy_item_ids(remote_items: &[RemoteCopyItem]) -> HashSet<String> {
+    remote_items.iter().map(|item| item.id.clone()).collect()
+}
+
+fn should_create_remote_copy_item(
+    item: &CopyItem,
+    remote_ids: &HashSet<String>,
+    deleted_ids: &HashSet<String>,
+) -> bool {
+    item.deleted_at.is_none() && !remote_ids.contains(&item.id) && !deleted_ids.contains(&item.id)
+}
+
 fn remote_to_copy_item(remote: RemoteCopyItem, existing: Option<&CopyItem>) -> CopyItem {
     CopyItem {
         id: remote.id,
@@ -810,14 +823,20 @@ async fn push_local_copy_items(
     settings: &SyncSettings,
     local_items: Vec<CopyItem>,
     remote_items: &[RemoteCopyItem],
+    deleted_ids: &HashSet<String>,
 ) -> Result<Vec<CopyItem>, String> {
     let remote_by_id: HashMap<&str, &RemoteCopyItem> = remote_items
         .iter()
         .map(|item| (item.id.as_str(), item))
         .collect();
+    let remote_ids = remote_copy_item_ids(remote_items);
     let mut next_items = local_items;
 
     for item in &mut next_items {
+        if deleted_ids.contains(&item.id) {
+            continue;
+        }
+
         if item.deleted_at.is_some() {
             if remote_by_id.contains_key(item.id.as_str()) {
                 sync_request(settings, "DELETE", &copy_item_sync_path(&item.id)?, None).await?;
@@ -841,7 +860,7 @@ async fn push_local_copy_items(
                     .map_err(|error| format!("failed to parse updated copy item: {}", error))?;
                 *item = remote_to_copy_item(remote_item, Some(item));
             }
-        } else {
+        } else if should_create_remote_copy_item(item, &remote_ids, deleted_ids) {
             // The current sync-service creates ids server-side, so first upload
             // stores metadata/text only and adopts the returned id locally.
             let response = sync_request(
@@ -864,25 +883,48 @@ async fn push_local_copy_items(
     Ok(next_items)
 }
 
-async fn push_copy_item_order(
-    settings: &SyncSettings,
+fn should_push_copy_item_order(
+    push_order: bool,
     local_items: &[CopyItem],
-) -> Result<(), String> {
+    remote_items: &[RemoteCopyItem],
+) -> bool {
+    if !push_order {
+        return false;
+    }
+
     let active_ids: Vec<String> = local_items
         .iter()
         .filter(|item| item.deleted_at.is_none())
         .map(|item| item.id.clone())
         .collect();
     if active_ids.is_empty() {
-        return Ok(());
+        return false;
     }
 
-    let remote_items = fetch_remote_copy_items(settings).await?;
     let mut local_sorted = active_ids.clone();
     local_sorted.sort();
-    let mut remote_sorted: Vec<String> = remote_items.into_iter().map(|item| item.id).collect();
+    let mut remote_sorted: Vec<String> = remote_items
+        .iter()
+        .filter(|item| item.deleted_at.is_none())
+        .map(|item| item.id.clone())
+        .collect();
     remote_sorted.sort();
-    if local_sorted == remote_sorted {
+
+    local_sorted == remote_sorted
+}
+
+async fn push_copy_item_order_if_needed(
+    settings: &SyncSettings,
+    local_items: &[CopyItem],
+    push_order: bool,
+) -> Result<(), String> {
+    let remote_items = fetch_remote_copy_items(settings).await?;
+    if should_push_copy_item_order(push_order, local_items, &remote_items) {
+        let active_ids: Vec<String> = local_items
+            .iter()
+            .filter(|item| item.deleted_at.is_none())
+            .map(|item| item.id.clone())
+            .collect();
         sync_request(
             settings,
             "POST",
@@ -1815,7 +1857,10 @@ async fn unbind_sync_device(app: tauri::AppHandle, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-async fn sync_now(app: tauri::AppHandle) -> Result<(), String> {
+async fn sync_now(
+    app: tauri::AppHandle,
+    push_copy_item_order: Option<bool>,
+) -> Result<(), String> {
     let mut settings = load_sync_settings(&app)?;
     require_paired_sync_settings(&settings)?;
 
@@ -1826,10 +1871,17 @@ async fn sync_now(app: tauri::AppHandle) -> Result<(), String> {
         None,
     )
     .await?;
+    let mut deleted_ids = deleted_copy_item_ids(&initial_changes);
     let remote_items = fetch_remote_copy_items(&settings).await?;
     let local_items = load_copy_items(&app)?;
-    let pushed_items = push_local_copy_items(&settings, local_items, &remote_items).await?;
-    push_copy_item_order(&settings, &pushed_items).await?;
+    let pushed_items =
+        push_local_copy_items(&settings, local_items, &remote_items, &deleted_ids).await?;
+    push_copy_item_order_if_needed(
+        &settings,
+        &pushed_items,
+        push_copy_item_order.unwrap_or(false),
+    )
+    .await?;
 
     let changes = sync_request(
         &settings,
@@ -1839,7 +1891,6 @@ async fn sync_now(app: tauri::AppHandle) -> Result<(), String> {
     )
     .await?;
     let remote_items = fetch_remote_copy_items(&settings).await?;
-    let mut deleted_ids = deleted_copy_item_ids(&initial_changes);
     deleted_ids.extend(deleted_copy_item_ids(&changes));
     let merged_items = merge_synced_copy_items(pushed_items, remote_items, &deleted_ids);
     save_copy_items(&app, &merged_items)?;
@@ -2103,6 +2154,19 @@ mod tests {
     }
 
     #[test]
+    fn sync_settings_deserializes_legacy_shape_without_last_change_id() {
+        let settings: SyncSettings = serde_json::from_value(serde_json::json!({
+            "serverUrl": "https://quicktask.example.com",
+            "deviceToken": "qt_old",
+            "autoClipboardSync": true,
+            "lastSyncAt": "2026-05-22T01:00:00.000Z"
+        }))
+        .unwrap();
+
+        assert_eq!(settings.last_change_id, None);
+    }
+
+    #[test]
     fn sync_settings_patch_trims_and_accepts_http_urls() {
         let settings = apply_sync_settings_patch(
             default_sync_settings(),
@@ -2219,6 +2283,47 @@ mod tests {
         let merged = merge_synced_copy_items(vec![local], Vec::new(), &deleted_ids);
 
         assert!(merged.is_empty());
+    }
+
+    #[test]
+    fn deleted_remote_copy_item_is_not_created_again() {
+        let local = copy_item_for_test();
+        let remote_ids = HashSet::new();
+        let mut deleted_ids = HashSet::new();
+        deleted_ids.insert(local.id.clone());
+
+        assert!(!should_create_remote_copy_item(&local, &remote_ids, &deleted_ids));
+    }
+
+    #[test]
+    fn copy_item_order_push_requires_local_reorder_flag() {
+        let mut second = copy_item_for_test();
+        second.id = "copy-2".to_string();
+        second.order = 1;
+        let local_items = vec![copy_item_for_test(), second];
+        let remote_items = vec![
+            RemoteCopyItem {
+                id: "copy-1".to_string(),
+                title: "Quote <A>".to_string(),
+                text: "Line 1\nLine 2 & note".to_string(),
+                order: 0,
+                created_at: Some("now".to_string()),
+                updated_at: Some("now".to_string()),
+                deleted_at: None,
+            },
+            RemoteCopyItem {
+                id: "copy-2".to_string(),
+                title: "Second".to_string(),
+                text: String::new(),
+                order: 1,
+                created_at: Some("now".to_string()),
+                updated_at: Some("now".to_string()),
+                deleted_at: None,
+            },
+        ];
+
+        assert!(!should_push_copy_item_order(false, &local_items, &remote_items));
+        assert!(should_push_copy_item_order(true, &local_items, &remote_items));
     }
 
     #[test]
