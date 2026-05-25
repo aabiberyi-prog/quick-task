@@ -1,0 +1,57 @@
+import Foundation
+
+enum AppGroupStoreError: Error, Equatable {
+    case unavailable(String)
+}
+
+final class AppGroupStore {
+    private enum Keys {
+        static let copyItems = "copyItems"
+        static let latestClipboard = "latestClipboard"
+    }
+
+    private let suiteName: String
+    private let defaults: UserDefaults?
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(suiteName: String = "group.com.local.quicktask") {
+        self.suiteName = suiteName
+        self.defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    func saveCopyItems(_ items: [CopyItem]) throws {
+        let defaults = try requireDefaults()
+        defaults.set(try encoder.encode(items), forKey: Keys.copyItems)
+        defaults.synchronize()
+    }
+
+    func loadCopyItems() throws -> [CopyItem] {
+        let defaults = try requireDefaults()
+        guard let data = defaults.data(forKey: Keys.copyItems) else {
+            return []
+        }
+        return try decoder.decode([CopyItem].self, from: data)
+    }
+
+    func saveLatestClipboard(_ clipboard: LatestClipboard) throws {
+        let defaults = try requireDefaults()
+        defaults.set(try encoder.encode(clipboard), forKey: Keys.latestClipboard)
+        defaults.synchronize()
+    }
+
+    func loadLatestClipboard() throws -> LatestClipboard? {
+        let defaults = try requireDefaults()
+        guard let data = defaults.data(forKey: Keys.latestClipboard) else {
+            return nil
+        }
+        return try decoder.decode(LatestClipboard.self, from: data)
+    }
+
+    private func requireDefaults() throws -> UserDefaults {
+        guard let defaults else {
+            throw AppGroupStoreError.unavailable(suiteName)
+        }
+        return defaults
+    }
+}
