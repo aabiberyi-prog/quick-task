@@ -434,6 +434,8 @@ fn apply_sync_settings_patch(
     mut settings: SyncSettings,
     patch: &serde_json::Value,
 ) -> Result<SyncSettings, String> {
+    let mut server_url_changed = false;
+
     if let Some(value) = patch.get("serverUrl") {
         let raw = value
             .as_str()
@@ -442,12 +444,15 @@ fn apply_sync_settings_patch(
         if server_url != settings.server_url {
             settings.device_token = None;
             settings.last_sync_at = None;
+            server_url_changed = true;
         }
         settings.server_url = server_url;
     }
 
-    if let Some(value) = patch.get("deviceToken") {
-        settings.device_token = optional_trimmed_string(value, "deviceToken")?;
+    if !server_url_changed {
+        if let Some(value) = patch.get("deviceToken") {
+            settings.device_token = optional_trimmed_string(value, "deviceToken")?;
+        }
     }
 
     if let Some(value) = patch.get("autoClipboardSync") {
@@ -456,8 +461,10 @@ fn apply_sync_settings_patch(
             .ok_or_else(|| "autoClipboardSync must be a boolean".to_string())?;
     }
 
-    if let Some(value) = patch.get("lastSyncAt") {
-        settings.last_sync_at = optional_trimmed_string(value, "lastSyncAt")?;
+    if !server_url_changed {
+        if let Some(value) = patch.get("lastSyncAt") {
+            settings.last_sync_at = optional_trimmed_string(value, "lastSyncAt")?;
+        }
     }
 
     Ok(settings)
@@ -1725,17 +1732,13 @@ mod tests {
             default_sync_settings(),
             &serde_json::json!({
                 "serverUrl": " https://quicktask.example.com ",
-                "deviceToken": " qt_example ",
-                "autoClipboardSync": false,
-                "lastSyncAt": " 123 "
+                "autoClipboardSync": false
             }),
         )
         .unwrap();
 
         assert_eq!(settings.server_url, "https://quicktask.example.com");
-        assert_eq!(settings.device_token, Some("qt_example".to_string()));
         assert!(!settings.auto_clipboard_sync);
-        assert_eq!(settings.last_sync_at, Some("123".to_string()));
     }
 
     #[test]
@@ -1769,6 +1772,23 @@ mod tests {
             paired_sync_settings_for_test(),
             &serde_json::json!({
                 "serverUrl": "https://new.quicktask.example.com"
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(settings.server_url, "https://new.quicktask.example.com");
+        assert_eq!(settings.device_token, None);
+        assert_eq!(settings.last_sync_at, None);
+    }
+
+    #[test]
+    fn sync_settings_patch_ignores_token_fields_when_server_url_changes() {
+        let settings = apply_sync_settings_patch(
+            paired_sync_settings_for_test(),
+            &serde_json::json!({
+                "serverUrl": "https://new.quicktask.example.com",
+                "deviceToken": "qt_stale",
+                "lastSyncAt": "456"
             }),
         )
         .unwrap();
