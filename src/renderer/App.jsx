@@ -207,6 +207,7 @@ function App() {
     } catch (error) {
       console.error('Failed to update sync settings', error);
       message.error('同步设置保存失败');
+      throw error;
     }
   };
 

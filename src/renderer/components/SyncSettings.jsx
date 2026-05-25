@@ -21,6 +21,7 @@ function SyncSettings({
   const [pairLoading, setPairLoading] = useState(false);
   const [syncNowLoading, setSyncNowLoading] = useState(false);
   const [syncClipboardLoading, setSyncClipboardLoading] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const savingServerUrl = useRef('');
   const submittedServerUrl = useRef(settings?.serverUrl || '');
   const autoClipboardSync = settings?.autoClipboardSync ?? true;
@@ -41,11 +42,22 @@ function SyncSettings({
     }
 
     savingServerUrl.current = serverUrl;
-    submittedServerUrl.current = serverUrl;
     try {
       await onPatchSettings({ serverUrl });
+      submittedServerUrl.current = serverUrl;
     } finally {
       savingServerUrl.current = '';
+    }
+  };
+
+  const handleAutoClipboardSync = async (checked) => {
+    if (savingSettings) return;
+
+    setSavingSettings(true);
+    try {
+      await onPatchSettings({ autoClipboardSync: checked });
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -101,7 +113,9 @@ function SyncSettings({
         <Switch
           size="small"
           checked={autoClipboardSync}
-          onChange={(checked) => onPatchSettings({ autoClipboardSync: checked })}
+          loading={savingSettings}
+          disabled={savingSettings}
+          onChange={handleAutoClipboardSync}
         />
       </Flex>
       <Flex vertical gap={6} className="sync-pairing">
