@@ -10,7 +10,8 @@ import TodoList from './components/TodoList';
 import HistoryList from './components/HistoryList';
 import CopyList from './components/CopyList';
 import CopyItemEditor from './components/CopyItemEditor';
-import { copyApi, settingsApi, taskApi } from './tauri-api';
+import SyncSettings from './components/SyncSettings';
+import { copyApi, settingsApi, syncApi, taskApi } from './tauri-api';
 import { reorderCopyItems, sortCopyItems } from './domain/copy';
 import { sortTasks } from './domain/tasks';
 
@@ -26,6 +27,11 @@ const defaultSettings = {
   closeToTray: true,
   window: { x: 0, y: 0, width: 320, height: 480 },
   schemaVersion: 1,
+};
+
+const defaultSyncSettings = {
+  serverUrl: '',
+  autoClipboardSync: true,
 };
 
 function sortHistory(tasks) {
@@ -115,6 +121,9 @@ function App() {
   const [copyEditorOpen, setCopyEditorOpen] = useState(false);
   const [editingCopyItem, setEditingCopyItem] = useState(null);
   const [copyNotice, setCopyNotice] = useState('');
+  const [syncSettings, setSyncSettings] = useState(defaultSyncSettings);
+  const [syncStatus, setSyncStatus] = useState({ connected: false, lastSyncAt: '' });
+  const [syncDevices, setSyncDevices] = useState([]);
   const copyNoticeTimer = useRef(null);
 
   const showCopyNotice = (text) => {
@@ -127,7 +136,14 @@ function App() {
 
   useEffect(() => {
     const bootstrap = async () => {
-      const [loadedSettings, loadedTasks, loadedHistory, loadedCopyItems] = await Promise.all([
+      const [
+        loadedSettings,
+        loadedTasks,
+        loadedHistory,
+        loadedCopyItems,
+        loadedSyncSettings,
+        loadedSyncDevices,
+      ] = await Promise.all([
         settingsApi.get().catch((error) => {
           console.error('Failed to load settings', error);
           message.error('加载设置失败，已使用默认设置');
@@ -148,6 +164,16 @@ function App() {
           message.error('加载复制内容失败');
           return [];
         }),
+        syncApi.getSettings().catch((error) => {
+          console.error('Failed to load sync settings', error);
+          message.error('加载同步设置失败，已使用默认值');
+          return defaultSyncSettings;
+        }),
+        syncApi.listDevices().catch((error) => {
+          console.error('Failed to load sync devices', error);
+          message.error('加载同步设备失败');
+          return [];
+        }),
       ]);
 
       try {
@@ -155,6 +181,8 @@ function App() {
         setTodos(sortTasks(loadedTasks));
         setHistory(sortHistory(loadedHistory));
         setCopyItems(sortCopyItems(loadedCopyItems));
+        setSyncSettings({ ...defaultSyncSettings, ...loadedSyncSettings });
+        setSyncDevices(loadedSyncDevices);
       } finally {
         setLoading(false);
         await getCurrentWindow().show();
@@ -183,6 +211,76 @@ function App() {
     } catch (error) {
       console.error('Failed to update settings', error);
       message.error('设置保存失败');
+    }
+  };
+
+  const patchSyncSettings = async (patch) => {
+    try {
+      const nextSettings = await syncApi.setSettings(patch);
+      setSyncSettings((current) => ({ ...defaultSyncSettings, ...current, ...patch, ...nextSettings }));
+    } catch (error) {
+      console.error('Failed to update sync settings', error);
+      message.error('同步设置保存失败');
+    }
+  };
+
+  const refreshSyncDevices = async () => {
+    try {
+      const devices = await syncApi.listDevices();
+      setSyncDevices(devices);
+    } catch (error) {
+      console.error('Failed to refresh sync devices', error);
+      message.error('刷新同步设备失败');
+    }
+  };
+
+  const handlePairDevice = async (input) => {
+    try {
+      await syncApi.pairDevice(input);
+      message.success('配对成功');
+      await refreshSyncDevices();
+    } catch (error) {
+      console.error('Failed to pair device', error);
+      message.error('设备配对失败');
+    }
+  };
+
+  const handleUnbindDevice = async (id) => {
+    try {
+      await syncApi.unbindDevice(id);
+      setSyncDevices((current) => current.filter((device) => device.id !== id));
+      message.success('已解绑');
+    } catch (error) {
+      console.error('Failed to unbind sync device', error);
+      message.error('解绑设备失败');
+    }
+  };
+
+  const handleSyncNow = async () => {
+    try {
+      const status = await syncApi.syncNow();
+      if (status && typeof status === 'object') {
+        setSyncStatus((current) => ({ ...current, ...status }));
+      }
+      message.success('同步完成');
+    } catch (error) {
+      console.error('Failed to sync now', error);
+      setSyncStatus((current) => ({ ...current, connected: false, error: '同步失败' }));
+      message.error('同步失败');
+    }
+  };
+
+  const handleSyncClipboard = async () => {
+    try {
+      const status = await syncApi.syncCurrentClipboard();
+      if (status && typeof status === 'object') {
+        setSyncStatus((current) => ({ ...current, ...status }));
+      }
+      message.success('剪贴板已同步');
+    } catch (error) {
+      console.error('Failed to sync current clipboard', error);
+      setSyncStatus((current) => ({ ...current, connected: false, error: '剪贴板同步失败' }));
+      message.error('剪贴板同步失败');
     }
   };
 
@@ -393,6 +491,7 @@ function App() {
                 { label: `当前 ${todos.length}`, value: 'active' },
                 { label: `历史 ${history.length}`, value: 'history' },
                 { label: `复制 ${copyItems.length}`, value: 'copy' },
+                { label: '同步', value: 'sync' },
               ]}
             />
             <div className="list-shell">
@@ -414,6 +513,18 @@ function App() {
                   onEdit={handleEditCopyItem}
                   onDelete={handleDeleteCopyItem}
                   onReorder={handleReorderCopyItems}
+                />
+              )}
+              {view === 'sync' && (
+                <SyncSettings
+                  settings={syncSettings}
+                  status={syncStatus}
+                  devices={syncDevices}
+                  onPatchSettings={patchSyncSettings}
+                  onPair={handlePairDevice}
+                  onSyncNow={handleSyncNow}
+                  onSyncClipboard={handleSyncClipboard}
+                  onUnbindDevice={handleUnbindDevice}
                 />
               )}
             </div>
