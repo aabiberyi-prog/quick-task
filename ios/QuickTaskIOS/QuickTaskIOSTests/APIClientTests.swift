@@ -41,6 +41,54 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(components.queryItems?.first?.value, "order #1")
     }
 
+    func testCreateCopyItemRequestUsesJSONBody() throws {
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+
+        let request = try client.makeRequest(for: .createCopyItem(title: "Greeting", text: "Hello", order: 7))
+        let body = try XCTUnwrap(request.httpBody)
+        let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/copy-items")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(json?["title"] as? String, "Greeting")
+        XCTAssertEqual(json?["text"] as? String, "Hello")
+        XCTAssertEqual(json?["order"] as? Int, 7)
+    }
+
+    func testUpdateAndDeleteCopyItemRequestsUseItemEndpoint() throws {
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+
+        let update = try client.makeRequest(for: .updateCopyItem(id: "copy-1", title: "Updated", text: "Body"))
+        let delete = try client.makeRequest(for: .deleteCopyItem(id: "copy-1"))
+
+        XCTAssertEqual(update.httpMethod, "PATCH")
+        XCTAssertEqual(update.url?.path, "/copy-items/copy-1")
+        XCTAssertEqual(delete.httpMethod, "DELETE")
+        XCTAssertEqual(delete.url?.path, "/copy-items/copy-1")
+    }
+
+    func testUploadImageRequestUsesBase64JSONBody() throws {
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+        let data = Data([0, 1, 2])
+
+        let request = try client.makeRequest(for: .uploadImage(
+            copyItemId: "copy-1",
+            fileName: "image.png",
+            mimeType: "image/png",
+            data: data
+        ))
+        let body = try XCTUnwrap(request.httpBody)
+        let json = try JSONSerialization.jsonObject(with: body) as? [String: String]
+
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.path, "/copy-items/copy-1/images")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+        XCTAssertEqual(json?["fileName"], "image.png")
+        XCTAssertEqual(json?["mimeType"], "image/png")
+        XCTAssertEqual(json?["dataBase64"], data.base64EncodedString())
+    }
+
     func testUnbindDeviceRequestUsesDeleteDeviceEndpoint() throws {
         let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
 

@@ -48,6 +48,20 @@ final class AppGroupStore {
         return try decoder.decode(LatestClipboard.self, from: data)
     }
 
+    func cacheSizeBytes() throws -> Int {
+        let defaults = try requireDefaults()
+        return [Keys.copyItems, Keys.latestClipboard].reduce(0) { total, key in
+            total + (defaults.data(forKey: key)?.count ?? 0)
+        }
+    }
+
+    func clearCache() throws {
+        let defaults = try requireDefaults()
+        defaults.removeObject(forKey: Keys.copyItems)
+        defaults.removeObject(forKey: Keys.latestClipboard)
+        defaults.synchronize()
+    }
+
     private func requireDefaults() throws -> UserDefaults {
         guard let defaults else {
             throw AppGroupStoreError.unavailable(suiteName)

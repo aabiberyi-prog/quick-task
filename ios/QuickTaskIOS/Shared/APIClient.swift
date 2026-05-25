@@ -24,6 +24,10 @@ enum APIEndpoint: Equatable {
     case pair(code: String, deviceName: String, platform: String)
     case listCopyItems
     case searchCopyItems(query: String)
+    case createCopyItem(title: String, text: String, order: Int)
+    case updateCopyItem(id: String, title: String, text: String)
+    case deleteCopyItem(id: String)
+    case uploadImage(copyItemId: String, fileName: String, mimeType: String, data: Data)
     case listDevices
     case unbindDevice(id: String)
 }
@@ -59,6 +63,30 @@ final class APIClient {
         return try decoder.decode(CopyItemsResponse.self, from: data).items
     }
 
+    func createCopyItem(title: String, text: String, order: Int) async throws -> CopyItem {
+        let data = try await performDataRequest(.createCopyItem(title: title, text: text, order: order))
+        return try decoder.decode(CopyItem.self, from: data)
+    }
+
+    func updateCopyItem(id: String, title: String, text: String) async throws -> CopyItem {
+        let data = try await performDataRequest(.updateCopyItem(id: id, title: title, text: text))
+        return try decoder.decode(CopyItem.self, from: data)
+    }
+
+    func deleteCopyItem(id: String) async throws {
+        _ = try await performDataRequest(.deleteCopyItem(id: id))
+    }
+
+    func uploadImage(copyItemId: String, fileName: String, mimeType: String, data: Data) async throws -> CopyImage {
+        let responseData = try await performDataRequest(.uploadImage(
+            copyItemId: copyItemId,
+            fileName: fileName,
+            mimeType: mimeType,
+            data: data
+        ))
+        return try decoder.decode(CopyImage.self, from: responseData)
+    }
+
     func listDevices() async throws -> [Device] {
         let data = try await performDataRequest(.listDevices)
         return try decoder.decode(DevicesResponse.self, from: data).devices
@@ -80,7 +108,20 @@ final class APIClient {
         case let .pair(code, deviceName, platform):
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try encoder.encode(PairRequest(code: code, deviceName: deviceName, platform: platform))
-        case .listCopyItems, .searchCopyItems, .listDevices, .unbindDevice:
+        case let .createCopyItem(title, text, order):
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try encoder.encode(CopyItemCreateRequest(title: title, text: text, order: order))
+        case let .updateCopyItem(_, title, text):
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try encoder.encode(CopyItemUpdateRequest(title: title, text: text))
+        case let .uploadImage(_, fileName, mimeType, data):
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try encoder.encode(ImageUploadRequest(
+                fileName: fileName,
+                mimeType: mimeType,
+                dataBase64: data.base64EncodedString()
+            ))
+        case .listCopyItems, .searchCopyItems, .deleteCopyItem, .listDevices, .unbindDevice:
             break
         }
 
@@ -118,6 +159,15 @@ final class APIClient {
             var components = URLComponents(url: baseURL.appendingPathComponent("copy-items").appendingPathComponent("search"), resolvingAgainstBaseURL: false)!
             components.queryItems = [URLQueryItem(name: "q", value: query)]
             return components.url!
+        case .createCopyItem:
+            return baseURL.appendingPathComponent("copy-items")
+        case let .updateCopyItem(id, _, _), let .deleteCopyItem(id):
+            return baseURL.appendingPathComponent("copy-items").appendingPathComponent(id)
+        case let .uploadImage(copyItemId, _, _, _):
+            return baseURL
+                .appendingPathComponent("copy-items")
+                .appendingPathComponent(copyItemId)
+                .appendingPathComponent("images")
         case .listDevices:
             return baseURL.appendingPathComponent("devices")
         case let .unbindDevice(id):
@@ -127,11 +177,13 @@ final class APIClient {
 
     private func method(for endpoint: APIEndpoint) -> String {
         switch endpoint {
-        case .pair:
+        case .pair, .createCopyItem, .uploadImage:
             return "POST"
         case .listCopyItems, .searchCopyItems, .listDevices:
             return "GET"
-        case .unbindDevice:
+        case .updateCopyItem:
+            return "PATCH"
+        case .deleteCopyItem, .unbindDevice:
             return "DELETE"
         }
     }
@@ -146,6 +198,23 @@ private struct PairRequest: Encodable {
 private struct PairResponse: Decodable {
     let deviceId: String
     let token: String
+}
+
+private struct CopyItemCreateRequest: Encodable {
+    let title: String
+    let text: String
+    let order: Int
+}
+
+private struct CopyItemUpdateRequest: Encodable {
+    let title: String
+    let text: String
+}
+
+private struct ImageUploadRequest: Encodable {
+    let fileName: String
+    let mimeType: String
+    let dataBase64: String
 }
 
 private struct CopyItemsResponse: Decodable {

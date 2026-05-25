@@ -56,6 +56,23 @@ final class ImageCache {
         }
     }
 
+    func cacheSizeBytes() throws -> Int64 {
+        let directoryURL = try cacheDirectoryURL()
+        let files = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [.fileSizeKey])
+        return try files.reduce(Int64(0)) { total, fileURL in
+            let values = try fileURL.resourceValues(forKeys: [.fileSizeKey])
+            return total + Int64(values.fileSize ?? 0)
+        }
+    }
+
+    func clearCache() throws {
+        let directoryURL = try cacheDirectoryURL()
+        let files = try fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil)
+        for fileURL in files {
+            try fileManager.removeItem(at: fileURL)
+        }
+    }
+
     static func cacheFileName(prefix: String, imageID: String, fileExtension: String) -> String {
         "\(prefix)-\(safeCacheKey(for: imageID)).\(safeFileExtension(fileExtension))"
     }

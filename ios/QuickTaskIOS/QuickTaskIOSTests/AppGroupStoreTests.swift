@@ -53,6 +53,29 @@ final class AppGroupStoreTests: XCTestCase {
         XCTAssertNil(try store.loadLatestClipboard())
     }
 
+    func testCacheSizeAndClearCache() throws {
+        let store = AppGroupStore(suiteName: uniqueSuiteName())
+        try store.saveCopyItems([
+            CopyItem(
+                id: "copy-1",
+                title: "Support",
+                text: "Please provide the order number",
+                order: 0,
+                images: [],
+                updatedAt: "2026-05-22T00:00:00Z",
+                deletedAt: nil,
+                lastUsedAt: nil
+            )
+        ])
+
+        XCTAssertGreaterThan(try store.cacheSizeBytes(), 0)
+
+        try store.clearCache()
+
+        XCTAssertEqual(try store.cacheSizeBytes(), 0)
+        XCTAssertEqual(try store.loadCopyItems(), [])
+    }
+
     private func uniqueSuiteName() -> String {
         let suiteName = "group.com.local.quicktask.tests.\(UUID().uuidString)"
         suiteNames.append(suiteName)

@@ -20,6 +20,11 @@
 		000000000000000000000410 /* AppGroupStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000210 /* AppGroupStoreTests.swift */; };
 		000000000000000000000411 /* APIClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000211 /* APIClientTests.swift */; };
 		000000000000000000000412 /* QuickTaskKeyboard.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 000000000000000000000301 /* QuickTaskKeyboard.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		000000000000000000000413 /* PairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000212 /* PairingView.swift */; };
+		000000000000000000000414 /* CopyItemsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000213 /* CopyItemsView.swift */; };
+		000000000000000000000415 /* CopyItemEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000214 /* CopyItemEditorView.swift */; };
+		000000000000000000000416 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000215 /* DevicesView.swift */; };
+		000000000000000000000417 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000216 /* SettingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -66,6 +71,11 @@
 		000000000000000000000209 /* QuickTaskKeyboard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = QuickTaskKeyboard.entitlements; sourceTree = "<group>"; };
 		000000000000000000000210 /* AppGroupStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppGroupStoreTests.swift; sourceTree = "<group>"; };
 		000000000000000000000211 /* APIClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClientTests.swift; sourceTree = "<group>"; };
+		000000000000000000000212 /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
+		000000000000000000000213 /* CopyItemsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyItemsView.swift; sourceTree = "<group>"; };
+		000000000000000000000214 /* CopyItemEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyItemEditorView.swift; sourceTree = "<group>"; };
+		000000000000000000000215 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
+		000000000000000000000216 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		000000000000000000000300 /* QuickTaskApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuickTaskApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000301 /* QuickTaskKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuickTaskKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000302 /* QuickTaskIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuickTaskIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -104,6 +114,11 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000204 /* QuickTaskApp.swift */,
+				000000000000000000000212 /* PairingView.swift */,
+				000000000000000000000213 /* CopyItemsView.swift */,
+				000000000000000000000214 /* CopyItemEditorView.swift */,
+				000000000000000000000215 /* DevicesView.swift */,
+				000000000000000000000216 /* SettingsView.swift */,
 				000000000000000000000205 /* Info.plist */,
 				000000000000000000000206 /* QuickTaskApp.entitlements */,
 			);
@@ -250,6 +265,11 @@
 				000000000000000000000402 /* AppGroupStore.swift in Sources */,
 				000000000000000000000403 /* ImageCache.swift in Sources */,
 				000000000000000000000404 /* QuickTaskApp.swift in Sources */,
+				000000000000000000000413 /* PairingView.swift in Sources */,
+				000000000000000000000414 /* CopyItemsView.swift in Sources */,
+				000000000000000000000415 /* CopyItemEditorView.swift in Sources */,
+				000000000000000000000416 /* DevicesView.swift in Sources */,
+				000000000000000000000417 /* SettingsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
