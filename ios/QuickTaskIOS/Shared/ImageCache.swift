@@ -2,6 +2,7 @@ import Foundation
 
 enum ImageCacheError: Error, Equatable {
     case appGroupUnavailable(String)
+    case fileMissing(String)
 }
 
 final class ImageCache {
@@ -29,6 +30,14 @@ final class ImageCache {
 
     func thumbnailURL(for image: CopyImage) throws -> URL {
         try cacheDirectoryURL().appendingPathComponent(Self.cacheFileName(prefix: "thumb", imageID: image.id, fileExtension: "webp"))
+    }
+
+    func existingImageURL(for image: CopyImage) throws -> URL {
+        try existingCachedFileURL(prefix: "image", imageID: image.id, fileExtension: Self.fileExtension(for: image))
+    }
+
+    func existingThumbnailURL(for image: CopyImage) throws -> URL {
+        try existingCachedFileURL(prefix: "thumb", imageID: image.id, fileExtension: "webp")
     }
 
     func recentTextItems(from items: [CopyItem], limit: Int = 200) -> [CopyItem] {
@@ -105,6 +114,20 @@ final class ImageCache {
         }
         let cacheKey = String(name.dropFirst(prefix.count))
         return !keepingCacheKeys.contains(cacheKey)
+    }
+
+    private func existingCachedFileURL(prefix: String, imageID: String, fileExtension: String) throws -> URL {
+        guard let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: suiteName) else {
+            throw ImageCacheError.appGroupUnavailable(suiteName)
+        }
+
+        let fileURL = containerURL
+            .appendingPathComponent("ImageCache", isDirectory: true)
+            .appendingPathComponent(Self.cacheFileName(prefix: prefix, imageID: imageID, fileExtension: fileExtension))
+        guard fileManager.fileExists(atPath: fileURL.path) else {
+            throw ImageCacheError.fileMissing(fileURL.path)
+        }
+        return fileURL
     }
 
     private static func safeCacheKey(for value: String) -> String {

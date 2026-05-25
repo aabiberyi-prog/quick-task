@@ -17,6 +17,10 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         setupLayout()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
         reloadFromCache()
     }
 
@@ -178,7 +182,7 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
         if item.images.isEmpty {
             statusLabel.text = "已插入文本"
         } else {
-            let result = keyboardClipboard.copyFirstImage(from: item)
+            let result = keyboardClipboard.copyFirstImage(from: item, hasFullAccess: hasFullAccess)
             statusLabel.text = result.message
             updateClipboardStatus()
         }
@@ -221,14 +225,10 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
 
     private func thumbnail(for image: CopyImage) -> UIImage? {
         let cache = ImageCache()
-        if let thumbnailURL = try? cache.thumbnailURL(for: image),
-           let thumbnail = UIImage(contentsOfFile: thumbnailURL.path) {
-            return thumbnail
+        guard let thumbnailURL = try? cache.existingThumbnailURL(for: image) else {
+            return nil
         }
-        if let imageURL = try? cache.imageURL(for: image) {
-            return UIImage(contentsOfFile: imageURL.path)
-        }
-        return nil
+        return UIImage(contentsOfFile: thumbnailURL.path)
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {

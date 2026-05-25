@@ -1,5 +1,4 @@
 import XCTest
-@testable import QuickTaskKeyboard
 
 final class KeyboardDataSourceTests: XCTestCase {
     private var suiteNames: [String] = []

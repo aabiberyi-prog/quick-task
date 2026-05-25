@@ -28,6 +28,12 @@
 		000000000000000000000418 /* KeyboardDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000217 /* KeyboardDataSource.swift */; };
 		000000000000000000000419 /* KeyboardClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000218 /* KeyboardClipboard.swift */; };
 		000000000000000000000420 /* KeyboardDataSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000219 /* KeyboardDataSourceTests.swift */; };
+		000000000000000000000421 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000200 /* Models.swift */; };
+		000000000000000000000422 /* AppGroupStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000202 /* AppGroupStore.swift */; };
+		000000000000000000000423 /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000203 /* ImageCache.swift */; };
+		000000000000000000000424 /* KeyboardDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000217 /* KeyboardDataSource.swift */; };
+		000000000000000000000425 /* KeyboardClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000218 /* KeyboardClipboard.swift */; };
+		000000000000000000000426 /* KeyboardClipboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000220 /* KeyboardClipboardTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +57,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 000000000000000000000601;
 			remoteInfo = QuickTaskKeyboard;
+		};
+		000000000000000000000706 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000600;
+			remoteInfo = QuickTaskApp;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -89,6 +102,7 @@
 		000000000000000000000217 /* KeyboardDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDataSource.swift; sourceTree = "<group>"; };
 		000000000000000000000218 /* KeyboardClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardClipboard.swift; sourceTree = "<group>"; };
 		000000000000000000000219 /* KeyboardDataSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDataSourceTests.swift; sourceTree = "<group>"; };
+		000000000000000000000220 /* KeyboardClipboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardClipboardTests.swift; sourceTree = "<group>"; };
 		000000000000000000000300 /* QuickTaskApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuickTaskApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000301 /* QuickTaskKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuickTaskKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000302 /* QuickTaskIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuickTaskIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -166,6 +180,7 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000219 /* KeyboardDataSourceTests.swift */,
+				000000000000000000000220 /* KeyboardClipboardTests.swift */,
 			);
 			path = QuickTaskKeyboardTests;
 			sourceTree = "<group>";
@@ -245,6 +260,7 @@
 			buildRules = ();
 			dependencies = (
 				000000000000000000000705 /* PBXTargetDependency */,
+				000000000000000000000707 /* PBXTargetDependency */,
 			);
 			name = QuickTaskKeyboardTests;
 			productName = QuickTaskKeyboardTests;
@@ -349,7 +365,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				000000000000000000000421 /* Models.swift in Sources */,
+				000000000000000000000422 /* AppGroupStore.swift in Sources */,
+				000000000000000000000423 /* ImageCache.swift in Sources */,
+				000000000000000000000424 /* KeyboardDataSource.swift in Sources */,
+				000000000000000000000425 /* KeyboardClipboard.swift in Sources */,
 				000000000000000000000420 /* KeyboardDataSourceTests.swift in Sources */,
+				000000000000000000000426 /* KeyboardClipboardTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -359,6 +381,7 @@
 		000000000000000000000702 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000601 /* QuickTaskKeyboard */; targetProxy = 000000000000000000000700 /* PBXContainerItemProxy */; };
 		000000000000000000000703 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000600 /* QuickTaskApp */; targetProxy = 000000000000000000000701 /* PBXContainerItemProxy */; };
 		000000000000000000000705 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000601 /* QuickTaskKeyboard */; targetProxy = 000000000000000000000704 /* PBXContainerItemProxy */; };
+		000000000000000000000707 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000600 /* QuickTaskApp */; targetProxy = 000000000000000000000706 /* PBXContainerItemProxy */; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -603,6 +626,7 @@
 		000000000000000000000808 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -615,12 +639,14 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QuickTaskApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QuickTaskApp";
 			};
 			name = Debug;
 		};
 		000000000000000000000809 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -633,6 +659,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/QuickTaskApp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/QuickTaskApp";
 			};
 			name = Release;
 		};
