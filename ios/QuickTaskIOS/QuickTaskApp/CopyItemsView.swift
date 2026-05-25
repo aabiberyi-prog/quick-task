@@ -11,6 +11,7 @@ struct CopyItemsView: View {
     @State private var isAdding = false
 
     private let store = AppGroupStore()
+    private let imageCache = ImageCache()
 
     var body: some View {
         NavigationStack {
@@ -100,15 +101,17 @@ struct CopyItemsView: View {
                 loadedItems = query.isEmpty
                     ? try await client.listCopyItems()
                     : try await client.searchCopyItems(query: query)
+                var imageWarning: String?
                 if CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: query) {
                     try store.saveCopyItems(loadedItems)
+                    imageWarning = await cacheImages(for: loadedItems, using: client)
                 }
                 if CopyItemsCachePolicy.shouldFetchLatestClipboard(searchQuery: query),
                    let latestClipboard = try? await client.latestClipboard() {
                     try? store.saveLatestClipboard(latestClipboard)
                 }
                 settings.markSyncSuccess()
-                errorText = nil
+                errorText = imageWarning
             } else {
                 loadedItems = try store.loadCopyItems()
                 errorText = loadedItems.isEmpty ? "未配对。完成配对后可从服务器同步内容。" : "当前显示离线缓存。"
@@ -123,6 +126,36 @@ struct CopyItemsView: View {
                 errorText = "无法加载内容：\(error.localizedDescription)"
             }
         }
+    }
+
+    private func cacheImages(for items: [CopyItem], using client: APIClient) async -> String? {
+        var imageFailures = 0
+        let images = items.flatMap(\.images)
+
+        for image in images {
+            do {
+                let data = try await client.downloadImage(id: image.id)
+                try imageCache.saveImageData(data, for: image)
+            } catch {
+                imageFailures += 1
+                continue
+            }
+
+            do {
+                let thumbnailData = try await client.downloadThumbnail(id: image.id)
+                try imageCache.saveThumbnailData(thumbnailData, for: image)
+            } catch {
+                // Thumbnail cache is best effort; the keyboard only requires the original image.
+            }
+        }
+
+        do {
+            try imageCache.evictImages(keeping: Set(images.map(\.id)))
+        } catch {
+            imageFailures += 1
+        }
+
+        return imageFailures > 0 ? "部分图片缓存失败，键盘可能提示缓存不存在。" : nil
     }
 }
 

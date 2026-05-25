@@ -1,5 +1,6 @@
-﻿use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -177,11 +178,30 @@ struct RemoteCopyItem {
     #[serde(default)]
     order: i32,
     #[serde(default)]
+    images: Vec<RemoteCopyImage>,
+    #[serde(default)]
     created_at: Option<String>,
     #[serde(default)]
     updated_at: Option<String>,
     #[serde(default)]
     deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteCopyImage {
+    id: String,
+    copy_item_id: String,
+    file_name: String,
+    mime_type: String,
+    size_bytes: u64,
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    #[allow(dead_code)]
+    thumbnail_path: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -217,7 +237,10 @@ struct CopyPayload {
 }
 
 fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let app_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let app_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| error.to_string())?;
     fs::create_dir_all(&app_dir).map_err(|error| error.to_string())?;
     Ok(app_dir)
 }
@@ -229,7 +252,9 @@ fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, Str
 
     let raw = fs::read_to_string(path).map_err(|error| error.to_string())?;
     let raw = raw.trim_start_matches('\u{feff}');
-    serde_json::from_str(raw).map(Some).map_err(|error| error.to_string())
+    serde_json::from_str(raw)
+        .map(Some)
+        .map_err(|error| error.to_string())
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -301,7 +326,9 @@ fn default_sync_settings() -> SyncSettings {
 
 fn load_tasks(app: &tauri::AppHandle) -> Result<Vec<Task>, String> {
     let path = tasks_path(app)?;
-    Ok(read_json::<TasksFile>(&path)?.map(|file| file.tasks).unwrap_or_default())
+    Ok(read_json::<TasksFile>(&path)?
+        .map(|file| file.tasks)
+        .unwrap_or_default())
 }
 
 fn save_tasks(app: &tauri::AppHandle, tasks: &[Task]) -> Result<(), String> {
@@ -410,7 +437,10 @@ fn validate_copy_title(title: &str) -> Result<String, String> {
 
 fn validate_copy_image_count(count: usize) -> Result<(), String> {
     if count > MAX_COPY_IMAGES {
-        return Err(format!("copy item can contain at most {} images", MAX_COPY_IMAGES));
+        return Err(format!(
+            "copy item can contain at most {} images",
+            MAX_COPY_IMAGES
+        ));
     }
     Ok(())
 }
@@ -710,6 +740,13 @@ fn copy_item_sync_path(id: &str) -> Result<String, String> {
     Ok(format!("/copy-items/{}", id))
 }
 
+fn copy_item_images_sync_path(id: &str) -> Result<String, String> {
+    if !valid_sync_entity_id(id) {
+        return Err("copy item id is invalid".to_string());
+    }
+    Ok(format!("/copy-items/{}/images", id))
+}
+
 fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
@@ -801,12 +838,80 @@ fn should_create_remote_copy_item(
     item.deleted_at.is_none() && !remote_ids.contains(&item.id) && !deleted_ids.contains(&item.id)
 }
 
+fn remote_copy_image_relative_path(item_id: &str, image: &RemoteCopyImage) -> String {
+    let item_id = if image.copy_item_id.trim().is_empty() {
+        item_id
+    } else {
+        &image.copy_item_id
+    };
+
+    copy_image_relative_path(item_id, &image.id, &image.mime_type).unwrap_or_else(|_| {
+        format!(
+            "{}/{}/{}",
+            COPY_ASSETS_DIR,
+            item_id,
+            sanitize_file_name(&image.file_name)
+        )
+    })
+}
+
+fn remote_to_copy_image(
+    item_id: &str,
+    remote: &RemoteCopyImage,
+    existing: Option<&CopyItem>,
+) -> CopyImage {
+    let existing_image = existing.and_then(|item| {
+        item.images
+            .iter()
+            .find(|image| image.id == remote.id)
+            .or_else(|| {
+                item.images.iter().find(|image| {
+                    image.file_name == remote.file_name
+                        && image.mime_type.eq_ignore_ascii_case(&remote.mime_type)
+                        && image.size_bytes == remote.size_bytes
+                })
+            })
+    });
+
+    CopyImage {
+        id: remote.id.clone(),
+        file_name: sanitize_file_name(&remote.file_name),
+        mime_type: remote.mime_type.to_ascii_lowercase(),
+        relative_path: existing_image
+            .map(|image| image.relative_path.clone())
+            .unwrap_or_else(|| remote_copy_image_relative_path(item_id, remote)),
+        size_bytes: remote.size_bytes,
+        created_at: remote
+            .created_at
+            .clone()
+            .or_else(|| existing_image.map(|image| image.created_at.clone()))
+            .unwrap_or_else(|| "0".to_string()),
+    }
+}
+
+fn merge_remote_copy_images(
+    remote: &RemoteCopyItem,
+    existing: Option<&CopyItem>,
+) -> Vec<CopyImage> {
+    if remote.images.is_empty() {
+        return existing.map(|item| item.images.clone()).unwrap_or_default();
+    }
+
+    remote
+        .images
+        .iter()
+        .map(|image| remote_to_copy_image(&remote.id, image, existing))
+        .collect()
+}
+
 fn remote_to_copy_item(remote: RemoteCopyItem, existing: Option<&CopyItem>) -> CopyItem {
+    let images = merge_remote_copy_images(&remote, existing);
+
     CopyItem {
         id: remote.id,
         title: remote.title,
         text: remote.text,
-        images: existing.map(|item| item.images.clone()).unwrap_or_default(),
+        images,
         order: remote.order,
         created_at: remote
             .created_at
@@ -854,7 +959,56 @@ async fn fetch_remote_copy_items(settings: &SyncSettings) -> Result<Vec<RemoteCo
     parse_remote_copy_items(response)
 }
 
+async fn upload_missing_copy_images(
+    app: &tauri::AppHandle,
+    settings: &SyncSettings,
+    item: &mut CopyItem,
+    remote_images: &[RemoteCopyImage],
+) -> Result<(), String> {
+    if item.images.len() > MAX_COPY_IMAGES {
+        return Err("maximum images per item exceeded".to_string());
+    }
+
+    let mut known_remote_images = remote_images.to_vec();
+    for index in 0..item.images.len() {
+        let image = item.images[index].clone();
+        let image_path = copy_asset_path(app, &image.relative_path)?;
+        let bytes = fs::read(&image_path)
+            .map_err(|error| format!("failed to read copy image {}: {}", image.id, error))?;
+        if bytes.len() > MAX_COPY_IMAGE_BYTES {
+            return Err("image exceeds 10MB".to_string());
+        }
+
+        if !should_upload_copy_image(&image, &bytes, &known_remote_images) {
+            let remote = matching_remote_copy_image(&image, &bytes, &known_remote_images)
+                .cloned()
+                .ok_or_else(|| "matched copy image could not be found".to_string())?;
+            adopt_remote_copy_image(app, &item.id, &mut item.images[index], &remote)?;
+            continue;
+        }
+
+        let response = sync_request(
+            settings,
+            "POST",
+            &copy_item_images_sync_path(&item.id)?,
+            Some(serde_json::json!({
+                "fileName": image.file_name,
+                "mimeType": image.mime_type,
+                "dataBase64": BASE64_STANDARD.encode(&bytes)
+            })),
+        )
+        .await?;
+        let uploaded: RemoteCopyImage = serde_json::from_value(response)
+            .map_err(|error| format!("failed to parse uploaded copy image: {}", error))?;
+        adopt_remote_copy_image(app, &item.id, &mut item.images[index], &uploaded)?;
+        known_remote_images.push(uploaded);
+    }
+
+    Ok(())
+}
+
 async fn push_local_copy_items(
+    app: &tauri::AppHandle,
     settings: &SyncSettings,
     local_items: Vec<CopyItem>,
     remote_items: &[RemoteCopyItem],
@@ -893,7 +1047,11 @@ async fn push_local_copy_items(
                 .await?;
                 let remote_item: RemoteCopyItem = serde_json::from_value(response)
                     .map_err(|error| format!("failed to parse updated copy item: {}", error))?;
+                let remote_images = remote_item.images.clone();
                 *item = remote_to_copy_item(remote_item, Some(item));
+                upload_missing_copy_images(app, settings, item, &remote_images).await?;
+            } else {
+                upload_missing_copy_images(app, settings, item, &remote.images).await?;
             }
         } else if should_create_remote_copy_item(item, &remote_ids, deleted_ids) {
             // The current sync-service creates ids server-side, so first upload
@@ -911,7 +1069,9 @@ async fn push_local_copy_items(
             .await?;
             let remote_item: RemoteCopyItem = serde_json::from_value(response)
                 .map_err(|error| format!("failed to parse created copy item: {}", error))?;
+            let remote_images = remote_item.images.clone();
             *item = remote_to_copy_item(remote_item, Some(item));
+            upload_missing_copy_images(app, settings, item, &remote_images).await?;
         }
     }
 
@@ -1059,7 +1219,9 @@ fn escape_html(value: &str) -> String {
 }
 
 fn text_to_html(value: &str) -> String {
-    escape_html(value).replace("\r\n", "\n").replace('\n', "<br>")
+    escape_html(value)
+        .replace("\r\n", "\n")
+        .replace('\n', "<br>")
 }
 
 fn validate_window_state(window: WindowState) -> Result<WindowState, String> {
@@ -1077,13 +1239,86 @@ fn is_history_task(task: &Task) -> bool {
     task.done || task.archived_at.is_some() || task.deleted_at.is_some()
 }
 
-fn copy_image_relative_path(item_id: &str, image_id: &str, mime_type: &str) -> Result<String, String> {
-    let extension = image_extension(mime_type).ok_or_else(|| "unsupported image type".to_string())?;
-    Ok(format!("{}/{}/{}.{}", COPY_ASSETS_DIR, item_id, image_id, extension))
+fn copy_image_relative_path(
+    item_id: &str,
+    image_id: &str,
+    mime_type: &str,
+) -> Result<String, String> {
+    let extension =
+        image_extension(mime_type).ok_or_else(|| "unsupported image type".to_string())?;
+    Ok(format!(
+        "{}/{}/{}.{}",
+        COPY_ASSETS_DIR, item_id, image_id, extension
+    ))
 }
 
 fn copy_asset_path(app: &tauri::AppHandle, relative_path: &str) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join(relative_path))
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest.iter().map(|byte| format!("{:02x}", byte)).collect()
+}
+
+fn matching_remote_copy_image<'a>(
+    local: &CopyImage,
+    local_bytes: &[u8],
+    remote_images: &'a [RemoteCopyImage],
+) -> Option<&'a RemoteCopyImage> {
+    let local_hash = sha256_hex(local_bytes);
+    remote_images.iter().find(|remote| {
+        remote.id == local.id
+            || remote
+                .sha256
+                .as_deref()
+                .map(|sha256| sha256.eq_ignore_ascii_case(&local_hash))
+                .unwrap_or(false)
+            || (remote.file_name == local.file_name
+                && remote.mime_type.eq_ignore_ascii_case(&local.mime_type)
+                && remote.size_bytes == local.size_bytes)
+    })
+}
+
+fn should_upload_copy_image(
+    local: &CopyImage,
+    local_bytes: &[u8],
+    remote_images: &[RemoteCopyImage],
+) -> bool {
+    matching_remote_copy_image(local, local_bytes, remote_images).is_none()
+}
+
+fn adopt_remote_copy_image(
+    app: &tauri::AppHandle,
+    item_id: &str,
+    local: &mut CopyImage,
+    remote: &RemoteCopyImage,
+) -> Result<(), String> {
+    let old_path = copy_asset_path(app, &local.relative_path)?;
+    let next_relative_path = remote_copy_image_relative_path(item_id, remote);
+    let next_path = copy_asset_path(app, &next_relative_path)?;
+
+    if old_path != next_path && old_path.exists() {
+        if let Some(parent) = next_path.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        if !next_path.exists() {
+            fs::rename(&old_path, &next_path).map_err(|error| error.to_string())?;
+        } else {
+            fs::remove_file(&old_path).map_err(|error| error.to_string())?;
+        }
+    }
+
+    local.id = remote.id.clone();
+    local.file_name = sanitize_file_name(&remote.file_name);
+    local.mime_type = remote.mime_type.to_ascii_lowercase();
+    local.relative_path = next_relative_path;
+    local.size_bytes = remote.size_bytes;
+    if let Some(created_at) = &remote.created_at {
+        local.created_at = created_at.clone();
+    }
+
+    Ok(())
 }
 
 fn create_or_update_copy_image(
@@ -1134,7 +1369,11 @@ fn create_or_update_copy_image(
 
 fn remove_unused_copy_images(app: &tauri::AppHandle, old_item: &CopyItem, next_images: &[CopyImage]) {
     let next_ids: HashSet<&str> = next_images.iter().map(|image| image.id.as_str()).collect();
-    for image in old_item.images.iter().filter(|image| !next_ids.contains(image.id.as_str())) {
+    for image in old_item
+        .images
+        .iter()
+        .filter(|image| !next_ids.contains(image.id.as_str()))
+    {
         if let Ok(path) = copy_asset_path(app, &image.relative_path) {
             let _ = fs::remove_file(path);
         }
@@ -1156,7 +1395,10 @@ fn encode_image_as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(output.into_inner())
 }
 
-fn export_copy_images_as_png(app: &tauri::AppHandle, item: &CopyItem) -> Result<Vec<PathBuf>, String> {
+fn export_copy_images_as_png(
+    app: &tauri::AppHandle,
+    item: &CopyItem,
+) -> Result<Vec<PathBuf>, String> {
     if item.images.is_empty() {
         return Err("copy item has no images".to_string());
     }
@@ -1358,7 +1600,12 @@ fn clamp_window_state(window: &WebviewWindow, state: WindowState) -> WindowState
         .ok()
         .flatten()
         .or_else(|| window.primary_monitor().ok().flatten())
-        .or_else(|| window.available_monitors().ok().and_then(|mut monitors| monitors.pop()));
+        .or_else(|| {
+            window
+                .available_monitors()
+                .ok()
+                .and_then(|mut monitors| monitors.pop())
+        });
 
     let Some(monitor) = monitor else {
         return state;
@@ -1593,7 +1840,10 @@ fn clear_completed_tasks(app: tauri::AppHandle) -> Result<Vec<Task>, String> {
     let now = timestamp();
     let mut changed = false;
 
-    for task in tasks.iter_mut().filter(|task| is_active_task(task) && task.done) {
+    for task in tasks
+        .iter_mut()
+        .filter(|task| is_active_task(task) && task.done)
+    {
         task.archived_at = Some(now.clone());
         task.updated_at = now.clone();
         changed = true;
@@ -1667,7 +1917,13 @@ fn create_copy_item(app: tauri::AppHandle, input: CopyItemInput) -> Result<CopyI
 
     let mut images = Vec::with_capacity(input.images.len());
     for (index, image_input) in input.images.iter().enumerate() {
-        images.push(create_or_update_copy_image(&app, &item_id, image_input, None, index)?);
+        images.push(create_or_update_copy_image(
+            &app,
+            &item_id,
+            image_input,
+            None,
+            index,
+        )?);
     }
 
     let item = CopyItem {
@@ -1911,10 +2167,7 @@ async fn unbind_sync_device(app: tauri::AppHandle, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-async fn sync_now(
-    app: tauri::AppHandle,
-    push_copy_item_order: Option<bool>,
-) -> Result<(), String> {
+async fn sync_now(app: tauri::AppHandle, push_copy_item_order: Option<bool>) -> Result<(), String> {
     let mut settings = load_sync_settings(&app)?;
     require_paired_sync_settings(&settings)?;
 
@@ -1929,7 +2182,7 @@ async fn sync_now(
     let remote_items = fetch_remote_copy_items(&settings).await?;
     let local_items = load_copy_items(&app)?;
     let pushed_items =
-        push_local_copy_items(&settings, local_items, &remote_items, &deleted_ids).await?;
+        push_local_copy_items(&app, &settings, local_items, &remote_items, &deleted_ids).await?;
     push_copy_item_order_if_needed(
         &settings,
         &pushed_items,
@@ -2101,7 +2354,10 @@ mod tests {
 
     #[test]
     fn copy_payload_escapes_body_html_and_keeps_plain_text_fallback() {
-        let payload = build_copy_payload(&copy_item_for_test(), &["data:image/png;base64,AAAA".to_string()]);
+        let payload = build_copy_payload(
+            &copy_item_for_test(),
+            &["data:image/png;base64,AAAA".to_string()],
+        );
 
         assert!(!payload.html.contains("Quote"));
         assert!(payload.html.contains("Line 2 &amp; note"));
@@ -2111,7 +2367,10 @@ mod tests {
 
     #[test]
     fn copy_payload_exposes_image_data_urls_for_native_clipboard_writes() {
-        let payload = build_copy_payload(&copy_item_for_test(), &["data:image/png;base64,AAAA".to_string()]);
+        let payload = build_copy_payload(
+            &copy_item_for_test(),
+            &["data:image/png;base64,AAAA".to_string()],
+        );
         let serialized = serde_json::to_value(&payload).unwrap();
 
         assert_eq!(
@@ -2340,13 +2599,102 @@ mod tests {
     }
 
     #[test]
+    fn remote_copy_item_parses_images_from_sync_service_shape() {
+        let item: RemoteCopyItem = serde_json::from_value(serde_json::json!({
+            "id": "copy-1",
+            "title": "Image",
+            "text": "",
+            "order": 0,
+            "images": [{
+                "id": "remote-image-1",
+                "copyItemId": "copy-1",
+                "fileName": "photo.png",
+                "mimeType": "image/png",
+                "sizeBytes": 4,
+                "sha256": "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+                "thumbnailPath": "thumbs/remote-image-1.webp",
+                "createdAt": "2026-05-22T00:00:00.000Z"
+            }]
+        }))
+        .unwrap();
+
+        assert_eq!(item.images.len(), 1);
+        assert_eq!(item.images[0].id, "remote-image-1");
+        assert_eq!(
+            item.images[0].sha256.as_deref(),
+            Some("9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a")
+        );
+    }
+
+    #[test]
+    fn remote_images_are_kept_when_local_has_no_cached_file() {
+        let remote = RemoteCopyItem {
+            id: "copy-1".to_string(),
+            title: "Remote image".to_string(),
+            text: String::new(),
+            order: 0,
+            images: vec![RemoteCopyImage {
+                id: "remote-image-1".to_string(),
+                copy_item_id: "copy-1".to_string(),
+                file_name: "photo.png".to_string(),
+                mime_type: "image/png".to_string(),
+                size_bytes: 4,
+                sha256: Some("hash".to_string()),
+                thumbnail_path: Some("thumbs/remote-image-1.webp".to_string()),
+                created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
+            }],
+            created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
+            updated_at: Some("2026-05-22T00:00:00.000Z".to_string()),
+            deleted_at: None,
+        };
+
+        let item = remote_to_copy_item(remote, None);
+
+        assert_eq!(item.images.len(), 1);
+        assert_eq!(item.images[0].id, "remote-image-1");
+        assert_eq!(
+            item.images[0].relative_path,
+            "copy-assets/copy-1/remote-image-1.png"
+        );
+    }
+
+    #[test]
+    fn upload_candidate_skips_remote_image_with_matching_sha256() {
+        let local_bytes = b"test";
+        let remote = RemoteCopyImage {
+            id: "remote-image-1".to_string(),
+            copy_item_id: "copy-1".to_string(),
+            file_name: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            size_bytes: local_bytes.len() as u64,
+            sha256: Some(sha256_hex(local_bytes)),
+            thumbnail_path: None,
+            created_at: None,
+        };
+        let local = CopyImage {
+            id: "local-image-1".to_string(),
+            file_name: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            relative_path: "copy-assets/copy-1/local-image-1.png".to_string(),
+            size_bytes: local_bytes.len() as u64,
+            created_at: "now".to_string(),
+        };
+
+        assert!(!should_upload_copy_image(&local, local_bytes, &[remote]));
+    }
+
+    #[test]
     fn deleted_remote_copy_item_is_not_created_again() {
         let local = copy_item_for_test();
         let remote_ids = HashSet::new();
         let mut deleted_ids = HashSet::new();
         deleted_ids.insert(local.id.clone());
 
-        assert!(!should_create_remote_copy_item(&local, &remote_ids, &deleted_ids));
+        assert!(!should_create_remote_copy_item(
+            &local,
+            &remote_ids,
+            &deleted_ids
+        ));
     }
 
     #[test]
@@ -2361,6 +2709,7 @@ mod tests {
                 title: "Quote <A>".to_string(),
                 text: "Line 1\nLine 2 & note".to_string(),
                 order: 0,
+                images: Vec::new(),
                 created_at: Some("now".to_string()),
                 updated_at: Some("now".to_string()),
                 deleted_at: None,
@@ -2370,14 +2719,23 @@ mod tests {
                 title: "Second".to_string(),
                 text: String::new(),
                 order: 1,
+                images: Vec::new(),
                 created_at: Some("now".to_string()),
                 updated_at: Some("now".to_string()),
                 deleted_at: None,
             },
         ];
 
-        assert!(!should_push_copy_item_order(false, &local_items, &remote_items));
-        assert!(should_push_copy_item_order(true, &local_items, &remote_items));
+        assert!(!should_push_copy_item_order(
+            false,
+            &local_items,
+            &remote_items
+        ));
+        assert!(should_push_copy_item_order(
+            true,
+            &local_items,
+            &remote_items
+        ));
     }
 
     #[test]
@@ -2395,6 +2753,7 @@ mod tests {
                 title: "Quote <A>".to_string(),
                 text: "Remote newer text".to_string(),
                 order: 0,
+                images: Vec::new(),
                 created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
                 updated_at: Some("2026-05-22T02:00:00.000Z".to_string()),
                 deleted_at: None,
@@ -2404,20 +2763,25 @@ mod tests {
                 title: "Second".to_string(),
                 text: String::new(),
                 order: 1,
+                images: Vec::new(),
                 created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
                 updated_at: Some("2026-05-22T02:00:00.000Z".to_string()),
                 deleted_at: None,
             },
         ];
 
-        apply_copy_item_order(&mut local_items, &["copy-2".to_string(), "copy-1".to_string()]);
+        apply_copy_item_order(
+            &mut local_items,
+            &["copy-2".to_string(), "copy-1".to_string()],
+        );
 
-        let local_first = local_items
-            .iter()
-            .find(|item| item.id == "copy-1")
-            .unwrap();
+        let local_first = local_items.iter().find(|item| item.id == "copy-1").unwrap();
         assert!(!should_push_local_copy_item(local_first, &remote_items[0]));
-        assert!(should_push_copy_item_order(true, &local_items, &remote_items));
+        assert!(should_push_copy_item_order(
+            true,
+            &local_items,
+            &remote_items
+        ));
     }
 
     #[test]
@@ -2429,7 +2793,10 @@ mod tests {
             "https://quicktask.example.com?x=1",
             "https://quicktask.example.com#sync",
         ] {
-            assert!(validate_sync_server_url(server_url).is_err(), "{server_url}");
+            assert!(
+                validate_sync_server_url(server_url).is_err(),
+                "{server_url}"
+            );
         }
     }
 
@@ -2494,7 +2861,10 @@ mod tests {
         let path = PathBuf::from(r"D:\Desktop Todo\app.exe");
 
         assert_eq!(startup_registry_value_name(), "Desktop Todo");
-        assert_eq!(startup_registry_value_data(&path), r#""D:\Desktop Todo\app.exe""#);
+        assert_eq!(
+            startup_registry_value_data(&path),
+            r#""D:\Desktop Todo\app.exe""#
+        );
     }
 
     #[test]
@@ -2502,7 +2872,10 @@ mod tests {
         let args = startup_registry_args(&PathBuf::from(r"D:\Desktop Todo\app.exe"));
 
         assert_eq!(args[0], "add");
-        assert_eq!(args[1], r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run");
+        assert_eq!(
+            args[1],
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+        );
         assert!(args.contains(&"Desktop Todo".to_string()));
         assert!(args.contains(&r#""D:\Desktop Todo\app.exe""#.to_string()));
         assert!(args.contains(&"/f".to_string()));

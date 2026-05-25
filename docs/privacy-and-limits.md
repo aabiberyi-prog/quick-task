@@ -44,11 +44,10 @@ the shared App Group cache. The keyboard reads that cache, so previously synced
 text items and the most recently cached shared clipboard text remain visible
 while offline.
 
-The intended release cache policy is recent 200 text items plus recently used
-images. Current code includes a `Shared/ImageCache` helper for recent 200 text
-items, but the host app currently saves the full synced list for the keyboard.
-Verify the recent 200 strategy on macOS and a real iPhone before release, or
-document full-list caching as the shipped behavior.
+The host app saves the full synced copy-item list for the keyboard during a
+full refresh. It also downloads each copy-item image into `Shared/ImageCache`
+so the keyboard can copy images from the local App Group cache. Search results
+do not replace the shared full-list cache.
 
 The iOS app refreshes `/clipboard/latest` during full copy-item refreshes and
 when Settings opens. A latest-clipboard refresh failure does not invalidate the
@@ -56,8 +55,10 @@ copy item cache.
 
 The cache is not a conflict-free offline editing system. New server changes,
 revocations, or image updates are visible on iOS only after the app reaches the
-sync service again. Cached images may be removed by cache cleanup and should be
-treated as local convenience copies, not the only backup.
+sync service again. If an image download fails, the text list remains usable,
+but the keyboard may report that the image cache is missing for that image.
+Cached images may be removed by cache cleanup and should be treated as local
+convenience copies, not the only backup.
 
 ## Windows automatic clipboard sync
 
@@ -67,6 +68,10 @@ upload desktop system clipboard images. Images are handled through copy item
 image sync and the iOS keyboard image-copy flow. Disable automatic sync when
 sharing a Windows account, using sensitive applications, or working with
 content that should not leave the local clipboard.
+
+Desktop copy-item sync uploads local copy-item images and preserves remote image
+metadata during merge. It does not download missing remote image files back into
+the desktop cache; desktop image copy still requires a local cached image file.
 
 ## Current limits
 

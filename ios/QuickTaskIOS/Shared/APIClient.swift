@@ -28,6 +28,8 @@ enum APIEndpoint: Equatable {
     case updateCopyItem(id: String, title: String, text: String)
     case deleteCopyItem(id: String)
     case uploadImage(copyItemId: String, fileName: String, mimeType: String, data: Data)
+    case downloadImage(id: String)
+    case downloadThumbnail(id: String)
     case latestClipboard
     case listDevices
     case unbindDevice(id: String)
@@ -92,6 +94,14 @@ final class APIClient {
         return try decoder.decode(CopyImage.self, from: responseData)
     }
 
+    func downloadImage(id: String) async throws -> Data {
+        try await performDataRequest(.downloadImage(id: id))
+    }
+
+    func downloadThumbnail(id: String) async throws -> Data {
+        try await performDataRequest(.downloadThumbnail(id: id))
+    }
+
     func latestClipboard() async throws -> LatestClipboard {
         let data = try await performDataRequest(.latestClipboard)
         return try decodeLatestClipboard(from: data)
@@ -131,7 +141,7 @@ final class APIClient {
                 mimeType: mimeType,
                 dataBase64: data.base64EncodedString()
             ))
-        case .listCopyItems, .searchCopyItems, .deleteCopyItem, .latestClipboard, .listDevices, .unbindDevice:
+        case .listCopyItems, .searchCopyItems, .deleteCopyItem, .downloadImage, .downloadThumbnail, .latestClipboard, .listDevices, .unbindDevice:
             break
         }
 
@@ -186,6 +196,15 @@ final class APIClient {
                 .appendingPathComponent("copy-items")
                 .appendingPathComponent(copyItemId)
                 .appendingPathComponent("images")
+        case let .downloadImage(id):
+            return baseURL
+                .appendingPathComponent("images")
+                .appendingPathComponent(id)
+        case let .downloadThumbnail(id):
+            return baseURL
+                .appendingPathComponent("images")
+                .appendingPathComponent(id)
+                .appendingPathComponent("thumbnail")
         case .latestClipboard:
             return baseURL.appendingPathComponent("clipboard").appendingPathComponent("latest")
         case .listDevices:
@@ -199,7 +218,7 @@ final class APIClient {
         switch endpoint {
         case .pair, .createCopyItem, .uploadImage:
             return "POST"
-        case .listCopyItems, .searchCopyItems, .latestClipboard, .listDevices:
+        case .listCopyItems, .searchCopyItems, .downloadImage, .downloadThumbnail, .latestClipboard, .listDevices:
             return "GET"
         case .updateCopyItem:
             return "PATCH"

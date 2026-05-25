@@ -8,13 +8,25 @@ enum ImageCacheError: Error, Equatable {
 final class ImageCache {
     private let suiteName: String
     private let fileManager: FileManager
+    private let directoryURLProvider: (() throws -> URL)?
 
-    init(suiteName: String = "group.com.local.quicktask", fileManager: FileManager = .default) {
+    init(
+        suiteName: String = "group.com.local.quicktask",
+        fileManager: FileManager = .default,
+        directoryURLProvider: (() throws -> URL)? = nil
+    ) {
         self.suiteName = suiteName
         self.fileManager = fileManager
+        self.directoryURLProvider = directoryURLProvider
     }
 
     func cacheDirectoryURL() throws -> URL {
+        if let directoryURLProvider {
+            let directoryURL = try directoryURLProvider()
+            try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            return directoryURL
+        }
+
         guard let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: suiteName) else {
             throw ImageCacheError.appGroupUnavailable(suiteName)
         }
@@ -38,6 +50,20 @@ final class ImageCache {
 
     func existingThumbnailURL(for image: CopyImage) throws -> URL {
         try existingCachedFileURL(prefix: "thumb", imageID: image.id, fileExtension: "webp")
+    }
+
+    @discardableResult
+    func saveImageData(_ data: Data, for image: CopyImage) throws -> URL {
+        let fileURL = try imageURL(for: image)
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
+    }
+
+    @discardableResult
+    func saveThumbnailData(_ data: Data, for image: CopyImage) throws -> URL {
+        let fileURL = try thumbnailURL(for: image)
+        try data.write(to: fileURL, options: .atomic)
+        return fileURL
     }
 
     func recentTextItems(from items: [CopyItem], limit: Int = 200) -> [CopyItem] {

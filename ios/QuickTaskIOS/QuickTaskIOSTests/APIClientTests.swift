@@ -99,6 +99,20 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(json?["dataBase64"], data.base64EncodedString())
     }
 
+    func testDownloadImageRequestsUseImageEndpointsAndBearerToken() throws {
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+
+        let image = try client.makeRequest(for: .downloadImage(id: "image-1"))
+        let thumbnail = try client.makeRequest(for: .downloadThumbnail(id: "image-1"))
+
+        XCTAssertEqual(image.httpMethod, "GET")
+        XCTAssertEqual(image.url?.path, "/images/image-1")
+        XCTAssertEqual(image.value(forHTTPHeaderField: "Authorization"), "Bearer qt_test")
+        XCTAssertEqual(thumbnail.httpMethod, "GET")
+        XCTAssertEqual(thumbnail.url?.path, "/images/image-1/thumbnail")
+        XCTAssertEqual(thumbnail.value(forHTTPHeaderField: "Authorization"), "Bearer qt_test")
+    }
+
     func testUnbindDeviceRequestUsesDeleteDeviceEndpoint() throws {
         let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
 

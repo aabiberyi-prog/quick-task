@@ -109,6 +109,28 @@ final class ImageCacheTests: XCTestCase {
 
         XCTAssertEqual(ImageCache.fileExtension(for: image), "webp")
     }
+
+    func testSaveImageDataWritesToSafeImageCachePath() throws {
+        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let image = CopyImage(
+            id: "../image-1",
+            copyItemId: "copy-1",
+            fileName: "photo.png",
+            mimeType: "image/png",
+            sizeBytes: 3,
+            thumbnailPath: nil
+        )
+        let cache = ImageCache(directoryURLProvider: { directory })
+
+        let imageURL = try cache.saveImageData(Data([0, 1, 2]), for: image)
+        let thumbnailURL = try cache.saveThumbnailData(Data([3, 4]), for: image)
+
+        XCTAssertEqual(try Data(contentsOf: imageURL), Data([0, 1, 2]))
+        XCTAssertEqual(try Data(contentsOf: thumbnailURL), Data([3, 4]))
+        XCTAssertTrue(imageURL.path.hasPrefix(directory.path + "/"))
+        XCTAssertTrue(thumbnailURL.path.hasPrefix(directory.path + "/"))
+    }
 }
 
 final class HostAppSyncFlowTests: XCTestCase {
