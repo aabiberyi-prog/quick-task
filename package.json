@@ -1,11 +1,12 @@
 {
-  "name": "quicktask",
-  "version": "1.2.0",
-  "description": "A minimalist task management desktop application",
+  "name": "desktop-todo",
+  "version": "0.2.1",
+  "description": "A transparent Windows desktop todo list",
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
+    "test": "node --test \"./src/renderer/domain/*.test.mjs\"",
     "tauri": "tauri",
     "preview": "vite preview"
   },
@@ -14,7 +15,7 @@
     "todo",
     "productivity"
   ],
-  "author": "Jane The Dev",
+  "author": "Desktop Todo Contributors",
   "license": "MIT",
   "devDependencies": {
     "@tauri-apps/cli": "^2.8.4",
@@ -27,6 +28,7 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@tauri-apps/api": "^2.8.0",
+    "@tauri-apps/plugin-clipboard-manager": "^2.3.2",
     "@tauri-apps/plugin-shell": "^2.3.1",
     "antd": "^5.27.5",
     "i18next": "^25.6.0",

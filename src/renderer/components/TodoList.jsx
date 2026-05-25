@@ -1,18 +1,24 @@
 import { useState } from 'react';
-import { List, Checkbox, Input, Button, Space, Flex, Typography, Empty, Dropdown } from 'antd';
-import { EditOutlined, DeleteOutlined, CheckOutlined, CloseOutlined, HolderOutlined, MoreOutlined } from '@ant-design/icons';
-import { useTranslation } from 'react-i18next';
+import { Button, Checkbox, Dropdown, Empty, Flex, Input, List, Space, Typography } from 'antd';
+import {
+  CheckOutlined,
+  CloseOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  HolderOutlined,
+  MoreOutlined,
+} from '@ant-design/icons';
 import {
   DndContext,
-  closestCenter,
   KeyboardSensor,
   PointerSensor,
+  closestCenter,
   useSensor,
   useSensors,
 } from '@dnd-kit/core';
 import {
-  arrayMove,
   SortableContext,
+  arrayMove,
   sortableKeyboardCoordinates,
   useSortable,
   verticalListSortingStrategy,
@@ -21,8 +27,17 @@ import { CSS } from '@dnd-kit/utilities';
 
 const { Text } = Typography;
 
-// 可拖拽的待办事项组件
-function SortableTodoItem({ todo, editingId, editValue, setEditValue, handleStartEdit, handleSaveEdit, handleCancelEdit, onToggleComplete, onDelete, t }) {
+function SortableTodoItem({
+  todo,
+  editingId,
+  editValue,
+  setEditValue,
+  handleStartEdit,
+  handleSaveEdit,
+  handleCancelEdit,
+  onToggleDone,
+  onDelete,
+}) {
   const {
     attributes,
     listeners,
@@ -33,70 +48,49 @@ function SortableTodoItem({ todo, editingId, editValue, setEditValue, handleStar
   } = useSortable({ id: todo.id });
 
   const style = {
-    // 只保留垂直方向的移动，忽略水平方向
-    transform: transform ? `translate3d(0, ${transform.y}px, 0)` : undefined,
+    transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.5 : 1,
+    opacity: isDragging ? 0.55 : 1,
   };
 
   return (
-    <List.Item
-      ref={setNodeRef}
-      style={style}
-      className={`todo-list-item ${todo.important ? 'todo-item-important' : ''}`}
-    >
-      {/* 拖拽手柄 - Notion 风格，浮在容器外面 */}
-      <div 
-        className="drag-handle"
-        {...attributes} 
-        {...listeners} 
-        title={t('list.dragToSort')}
-      >
+    <List.Item ref={setNodeRef} style={style} className="todo-list-item">
+      <div className="drag-handle" {...attributes} {...listeners} title="拖动排序">
         <HolderOutlined />
       </div>
-      
-      <Flex justify="space-between" align="center" style={{ width: '100%' }}>
-        <Flex flex={1} align="center" gap={8} style={{ minWidth: 0 }}>
-          <Checkbox
-            checked={todo.completed}
-            onChange={() => onToggleComplete(todo.id)}
-          />
+
+      <Flex justify="space-between" align="center" className="todo-row">
+        <Flex flex={1} align="center" gap={8} className="todo-main">
+          <Checkbox checked={todo.done} onChange={() => onToggleDone(todo.id, !todo.done)} />
           {editingId === todo.id ? (
-            <Space.Compact style={{ flex: 1, minWidth: 0 }}>
+            <Space.Compact className="todo-edit">
               <Input
                 value={editValue}
-                onChange={(e) => setEditValue(e.target.value)}
+                onChange={(event) => setEditValue(event.target.value)}
                 onPressEnter={() => handleSaveEdit(todo.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') handleCancelEdit();
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') handleCancelEdit();
                 }}
                 maxLength={200}
                 autoFocus
-                style={{ flex: 1, minWidth: 0 }}
               />
               <Button
                 type="primary"
                 size="small"
                 icon={<CheckOutlined />}
                 onClick={() => handleSaveEdit(todo.id)}
-                title={t('list.save')}
+                title="保存"
               />
-              <Button
-                size="small"
-                icon={<CloseOutlined />}
-                onClick={handleCancelEdit}
-                title={t('list.cancel')}
-              />
+              <Button size="small" icon={<CloseOutlined />} onClick={handleCancelEdit} title="取消" />
             </Space.Compact>
           ) : (
             <Text
               className="todo-text"
-              delete={todo.completed}
-              type={todo.completed ? 'secondary' : undefined}
+              delete={todo.done}
+              type={todo.done ? 'secondary' : undefined}
               onDoubleClick={() => handleStartEdit(todo)}
-              style={{ flex: 1, cursor: 'pointer', userSelect: 'none' }}
             >
-              {todo.text}
+              {todo.title}
             </Text>
           )}
         </Flex>
@@ -106,30 +100,22 @@ function SortableTodoItem({ todo, editingId, editValue, setEditValue, handleStar
               items: [
                 {
                   key: 'edit',
-                  label: t('list.edit'),
+                  label: '编辑',
                   icon: <EditOutlined />,
-                  onClick: () => handleStartEdit(todo)
+                  onClick: () => handleStartEdit(todo),
                 },
                 {
                   key: 'delete',
-                  label: t('list.delete'),
+                  label: '删除',
                   icon: <DeleteOutlined />,
                   danger: true,
-                  onClick: () => onDelete(todo.id)
-                }
-              ]
+                  onClick: () => onDelete(todo.id),
+                },
+              ],
             }}
             trigger={['click']}
-            align={{
-              offset: [16, 4],  // [水平偏移, 垂直偏移]
-            }}
           >
-            <Button
-              type="text"
-              size="small"
-              icon={<MoreOutlined />}
-              title={t('list.moreActions')}
-            />
+            <Button type="text" size="small" icon={<MoreOutlined />} title="更多操作" />
           </Dropdown>
         )}
       </Flex>
@@ -137,8 +123,7 @@ function SortableTodoItem({ todo, editingId, editValue, setEditValue, handleStar
   );
 }
 
-function TodoList({ todos, onToggleComplete, onDelete, onEdit, onReorder }) {
-  const { t } = useTranslation();
+function TodoList({ todos, onToggleDone, onDelete, onEdit, onReorder }) {
   const [editingId, setEditingId] = useState(null);
   const [editValue, setEditValue] = useState('');
 
@@ -146,18 +131,18 @@ function TodoList({ todos, onToggleComplete, onDelete, onEdit, onReorder }) {
     useSensor(PointerSensor),
     useSensor(KeyboardSensor, {
       coordinateGetter: sortableKeyboardCoordinates,
-    })
+    }),
   );
 
   const handleStartEdit = (todo) => {
     setEditingId(todo.id);
-    setEditValue(todo.text);
+    setEditValue(todo.title);
   };
 
   const handleSaveEdit = (id) => {
-    const newText = editValue.trim();
-    if (newText) {
-      onEdit(id, newText);
+    const title = editValue.trim();
+    if (title) {
+      onEdit(id, title);
     }
     setEditingId(null);
     setEditValue('');
@@ -170,41 +155,24 @@ function TodoList({ todos, onToggleComplete, onDelete, onEdit, onReorder }) {
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
+    if (!over || active.id === over.id) return;
 
-    if (over && active.id !== over.id) {
-      const oldIndex = todos.findIndex((todo) => todo.id === active.id);
-      const newIndex = todos.findIndex((todo) => todo.id === over.id);
-      
-      const newTodos = arrayMove(todos, oldIndex, newIndex);
-      onReorder(newTodos);
-    }
+    const oldIndex = todos.findIndex((todo) => todo.id === active.id);
+    const newIndex = todos.findIndex((todo) => todo.id === over.id);
+    onReorder(arrayMove(todos, oldIndex, newIndex).map((todo) => todo.id));
   };
 
   if (todos.length === 0) {
     return (
-      <Flex className="todo-list" justify="center" align="center">
-        <Empty
-          description={
-            <Space direction="vertical" size={0}>
-              <Text>{t('list.emptyTitle')}</Text>
-              <Text type="secondary" style={{ fontSize: 12 }}>{t('list.emptyDescription')}</Text>
-            </Space>
-          }
-        />
+      <Flex className="todo-list empty-list" justify="center" align="center">
+        <Empty description="还没有任务" />
       </Flex>
     );
   }
 
   return (
-    <DndContext
-      sensors={sensors}
-      collisionDetection={closestCenter}
-      onDragEnd={handleDragEnd}
-    >
-      <SortableContext
-        items={todos.map(todo => todo.id)}
-        strategy={verticalListSortingStrategy}
-      >
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+      <SortableContext items={todos.map((todo) => todo.id)} strategy={verticalListSortingStrategy}>
         <List
           className="todo-list"
           dataSource={todos}
@@ -218,9 +186,8 @@ function TodoList({ todos, onToggleComplete, onDelete, onEdit, onReorder }) {
               handleStartEdit={handleStartEdit}
               handleSaveEdit={handleSaveEdit}
               handleCancelEdit={handleCancelEdit}
-              onToggleComplete={onToggleComplete}
+              onToggleDone={onToggleDone}
               onDelete={onDelete}
-              t={t}
             />
           )}
         />
@@ -230,4 +197,3 @@ function TodoList({ todos, onToggleComplete, onDelete, onEdit, onReorder }) {
 }
 
 export default TodoList;
-

@@ -1,208 +1,436 @@
-import { useState, useEffect } from 'react';
-import { Layout, Flex, ConfigProvider } from 'antd';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Flex, Layout, Segmented, Slider, Typography, message } from 'antd';
+import { Image as TauriImage } from '@tauri-apps/api/image';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useTranslation } from 'react-i18next';
-import zhCN from 'antd/locale/zh_CN';
-import enUS from 'antd/locale/en_US';
+import { writeHtml, writeImage, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import TitleBar from './components/TitleBar';
 import TodoInput from './components/TodoInput';
 import TodoStats from './components/TodoStats';
 import TodoList from './components/TodoList';
-import { playCheckSound, playUncheckSound } from './soundEffects'; 
+import HistoryList from './components/HistoryList';
+import CopyList from './components/CopyList';
+import CopyItemEditor from './components/CopyItemEditor';
+import { copyApi, settingsApi, taskApi } from './tauri-api';
+import { reorderCopyItems, sortCopyItems } from './domain/copy';
+import { sortTasks } from './domain/tasks';
 
 const { Content } = Layout;
+const { Text } = Typography;
+const CLIPBOARD_TIMEOUT_MS = 1800;
+
+const defaultSettings = {
+  opacity: 0.25,
+  alwaysOnTop: false,
+  locked: false,
+  hoverBoost: true,
+  closeToTray: true,
+  window: { x: 0, y: 0, width: 320, height: 480 },
+  schemaVersion: 1,
+};
+
+function sortHistory(tasks) {
+  return [...tasks].sort((a, b) => {
+    const aTime = a.deletedAt || a.archivedAt || a.completedAt || a.updatedAt || '';
+    const bTime = b.deletedAt || b.archivedAt || b.completedAt || b.updatedAt || '';
+    return String(bTime).localeCompare(String(aTime));
+  });
+}
+
+function upsertById(items, item) {
+  return [...items.filter((current) => current.id !== item.id), item];
+}
+
+function isHistoryTask(task) {
+  return Boolean(task.done || task.archivedAt || task.deletedAt);
+}
+
+function withTimeout(promise, timeoutMs) {
+  let timeoutId;
+  const timeout = new Promise((_, reject) => {
+    timeoutId = window.setTimeout(() => reject(new Error('clipboard write timeout')), timeoutMs);
+  });
+
+  return Promise.race([promise, timeout]).finally(() => window.clearTimeout(timeoutId));
+}
+
+function loadImageElement(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = document.createElement('img');
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('image decode failed'));
+    image.src = dataUrl;
+  });
+}
+
+async function dataUrlToTauriImage(dataUrl) {
+  const image = await loadImageElement(dataUrl);
+  const width = image.naturalWidth;
+  const height = image.naturalHeight;
+  if (!width || !height) {
+    throw new Error('image dimensions are invalid');
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) {
+    throw new Error('image canvas is unavailable');
+  }
+
+  context.drawImage(image, 0, 0);
+  const imageData = context.getImageData(0, 0, width, height);
+  return TauriImage.new(new Uint8Array(imageData.data), width, height);
+}
+
+async function writeNativeImage(dataUrl) {
+  const image = await dataUrlToTauriImage(dataUrl);
+  try {
+    await withTimeout(writeImage(image), CLIPBOARD_TIMEOUT_MS);
+  } finally {
+    try {
+      await image.close();
+    } catch (error) {
+      console.warn('Failed to close clipboard image resource', error);
+    }
+  }
+}
+
+async function writeHtmlOrText(payload) {
+  try {
+    await withTimeout(writeHtml(payload.html, payload.text), CLIPBOARD_TIMEOUT_MS);
+  } catch (htmlError) {
+    console.warn('HTML clipboard copy failed, falling back to text', htmlError);
+    await withTimeout(writeText(payload.text), CLIPBOARD_TIMEOUT_MS);
+  }
+}
 
 function App() {
-  const { t, i18n } = useTranslation();
   const [todos, setTodos] = useState([]);
-  const [isImportant, setIsImportant] = useState(false);
-  
-  // 根据当前语言选择 Ant Design locale
-  const antdLocale = i18n.language === 'zh-CN' ? zhCN : enUS;
+  const [history, setHistory] = useState([]);
+  const [copyItems, setCopyItems] = useState([]);
+  const [settings, setSettings] = useState(defaultSettings);
+  const [loading, setLoading] = useState(true);
+  const [view, setView] = useState('active');
+  const [copyEditorOpen, setCopyEditorOpen] = useState(false);
+  const [editingCopyItem, setEditingCopyItem] = useState(null);
+  const [copyNotice, setCopyNotice] = useState('');
+  const copyNoticeTimer = useRef(null);
 
-  // 排序待办事项：已完成的总是在未完成的后面，未完成中重要的在前面，同分组内按 order 排序
-  const sortTodos = (todosToSort) => {
-    return [...todosToSort].sort((a, b) => {
-      // 第一优先级：已完成的总是在未完成的后面
-      if (a.completed !== b.completed) {
-        return a.completed - b.completed;
-      }
-      
-      // 第二优先级：未完成任务中，重要的在前面
-      if (!a.completed && a.important !== b.important) {
-        return b.important - a.important; // true(1) - false(0) = 1，重要的排前面
-      }
-      
-      // 第三优先级：同状态、同重要性内按 order 排序
-      return (a.order || 0) - (b.order || 0);
-    });
+  const showCopyNotice = (text) => {
+    if (copyNoticeTimer.current) {
+      window.clearTimeout(copyNoticeTimer.current);
+    }
+    setCopyNotice(text);
+    copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(''), 1600);
   };
 
-  // 初始化：加载已保存的待办事项
   useEffect(() => {
-    const loadTodos = async () => {
+    const bootstrap = async () => {
+      const [loadedSettings, loadedTasks, loadedHistory, loadedCopyItems] = await Promise.all([
+        settingsApi.get().catch((error) => {
+          console.error('Failed to load settings', error);
+          message.error('加载设置失败，已使用默认设置');
+          return defaultSettings;
+        }),
+        taskApi.list().catch((error) => {
+          console.error('Failed to load active tasks', error);
+          message.error('加载当前任务失败');
+          return [];
+        }),
+        taskApi.history().catch((error) => {
+          console.error('Failed to load history tasks', error);
+          message.error('加载历史任务失败');
+          return [];
+        }),
+        copyApi.list().catch((error) => {
+          console.error('Failed to load copy items', error);
+          message.error('加载复制内容失败');
+          return [];
+        }),
+      ]);
+
       try {
-        const loadedTodos = await window.electronAPI.loadTodos();
-        
-        // 向后兼容：为旧数据添加 important 和 order 字段
-        const todosWithFields = loadedTodos.map((todo, index) => ({
-          ...todo,
-          important: todo.important || false,
-          order: todo.order !== undefined ? todo.order : index
-        }));
-        
-        setTodos(sortTodos(todosWithFields));
-      } catch (error) {
-        console.error(t('app.loadTodosFailed'), error);
-        // 即使加载失败，也继续使用空数组
+        setSettings({ ...defaultSettings, ...loadedSettings });
+        setTodos(sortTasks(loadedTasks));
+        setHistory(sortHistory(loadedHistory));
+        setCopyItems(sortCopyItems(loadedCopyItems));
       } finally {
-        // 无论成功还是失败，都显示窗口
-        try {
-          const appWindow = getCurrentWindow();
-          await appWindow.show();
-        } catch (err) {
-          console.error(t('app.showWindowFailed'), err);
-        }
+        setLoading(false);
+        await getCurrentWindow().show();
       }
     };
 
-    loadTodos();
+    bootstrap();
   }, []);
 
-  // 保存待办事项到文件
-  const saveTodos = async (newTodos) => {
-    await window.electronAPI.saveTodos(newTodos);
-  };
+  useEffect(() => {
+    document.documentElement.style.setProperty('--panel-opacity', String(settings.opacity));
+  }, [settings.opacity]);
 
-  // 添加待办事项
-  const handleAddTodo = (text) => {
-    const newTodo = {
-      id: Date.now(),
-      text: text,
-      completed: false,
-      important: isImportant,
-      order: -1 // 临时值，排序后会重新规范化
-    };
-
-    const newTodos = [...todos, newTodo];
-    // 先排序，确保新任务在正确的位置（重要任务在前）
-    const sortedTodos = sortTodos(newTodos);
-    // 规范化 order 值，防止数值无限增长
-    const normalizedTodos = normalizeOrders(sortedTodos);
-    
-    setTodos(normalizedTodos);
-    saveTodos(normalizedTodos);
-  };
-
-  // 切换完成状态
-  const handleToggleComplete = (id) => {
-    const todo = todos.find(t => t.id === id);
-    if (!todo) return;
-    
-    const newCompleted = !todo.completed;
-
-    // 播放音效
-    if (newCompleted) {
-      playCheckSound(); // 完成任务时播放
-    } else {
-      playUncheckSound(); // 取消完成时播放（可选）
+  useEffect(() => () => {
+    if (copyNoticeTimer.current) {
+      window.clearTimeout(copyNoticeTimer.current);
     }
-    
-    // 更新完成状态
-    const newTodos = todos.map(t =>
-      t.id === id ? { ...t, completed: newCompleted } : t
-    );
-    
-    // 重新排序（已完成的会自动移到后面，未完成的会根据 important 排序）
-    const sortedTodos = sortTodos(newTodos);
-    // 规范化 order 值
-    const normalizedTodos = normalizeOrders(sortedTodos);
-    
-    setTodos(normalizedTodos);
-    saveTodos(normalizedTodos);
+  }, []);
+
+  const completedTodos = useMemo(() => todos.filter((todo) => todo.done).length, [todos]);
+
+  const patchSettings = async (patch) => {
+    try {
+      const nextSettings = await settingsApi.set(patch);
+      setSettings({ ...defaultSettings, ...nextSettings });
+    } catch (error) {
+      console.error('Failed to update settings', error);
+      message.error('设置保存失败');
+    }
   };
 
-  // 删除待办事项
-  const handleDelete = (id) => {
-    const newTodos = todos.filter(todo => todo.id !== id);
-    setTodos(newTodos);
-    saveTodos(newTodos);
+  const handleAddTodo = async (title) => {
+    try {
+      const task = await taskApi.create(title);
+      setTodos((current) => sortTasks([...current, task]));
+      setView('active');
+    } catch (error) {
+      console.error('Failed to create task', error);
+      message.error('添加任务失败');
+    }
   };
 
-  // 编辑待办事项
-  const handleEdit = (id, newText) => {
-    const newTodos = todos.map(todo =>
-      todo.id === id ? { ...todo, text: newText } : todo
-    );
-    setTodos(newTodos);
-    saveTodos(newTodos);
+  const handleToggleDone = async (id, done) => {
+    try {
+      const task = await taskApi.update({ id, done });
+      setTodos((current) => sortTasks(current.map((item) => (item.id === id ? task : item))));
+      setHistory((current) => {
+        if (!isHistoryTask(task)) {
+          return current.filter((item) => item.id !== task.id);
+        }
+        return sortHistory(upsertById(current, task));
+      });
+    } catch (error) {
+      console.error('Failed to update task', error);
+      message.error('更新任务失败');
+    }
   };
 
-  // 清空已完成的待办事项
-  const handleClearCompleted = () => {
-    const newTodos = todos.filter(todo => !todo.completed);
-    setTodos(newTodos);
-    saveTodos(newTodos);
+  const handleEdit = async (id, title) => {
+    try {
+      const task = await taskApi.update({ id, title });
+      setTodos((current) => sortTasks(current.map((item) => (item.id === id ? task : item))));
+      if (isHistoryTask(task)) {
+        setHistory((current) => sortHistory(upsertById(current, task)));
+      }
+    } catch (error) {
+      console.error('Failed to edit task', error);
+      message.error('编辑任务失败');
+    }
   };
 
-  // 规范化 order 值：重新分配为连续整数
-  const normalizeOrders = (todosToNormalize) => {
-    return todosToNormalize.map((todo, index) => ({
-      ...todo,
-      order: index
-    }));
+  const handleDelete = async (id) => {
+    try {
+      const task = await taskApi.remove(id);
+      setTodos((current) => current.filter((todo) => todo.id !== id));
+      setHistory((current) => sortHistory(upsertById(current, task)));
+    } catch (error) {
+      console.error('Failed to delete task', error);
+      message.error('删除任务失败');
+    }
   };
 
-  // 处理拖拽排序
-  const handleReorder = (reorderedTodos) => {
-    // 拖拽后需要重新规范化 order 值，并确保排序逻辑一致
-    const todosWithNewOrder = normalizeOrders(reorderedTodos);
-    
-    // 重新排序以确保分组逻辑（重要任务在前，已完成在后）
-    const sortedTodos = sortTodos(todosWithNewOrder);
-    
-    setTodos(sortedTodos);
-    saveTodos(sortedTodos);
+  const handleReorder = async (ids) => {
+    try {
+      const nextTodos = sortTasks(
+        ids.map((id, order) => {
+          const task = todos.find((item) => item.id === id);
+          return { ...task, order };
+        }),
+      );
+      await taskApi.reorder(ids);
+      setTodos(nextTodos);
+    } catch (error) {
+      console.error('Failed to reorder tasks', error);
+      message.error('任务排序失败');
+    }
   };
 
-  // 统计信息
-  const totalTodos = todos.length;
-  const completedTodos = todos.filter(todo => todo.completed).length;
+  const handleClearCompleted = async () => {
+    try {
+      const activeTasks = await taskApi.clearCompleted();
+      const historyTasks = await taskApi.history();
+      setTodos(sortTasks(activeTasks));
+      setHistory(sortHistory(historyTasks));
+      setView('history');
+    } catch (error) {
+      console.error('Failed to clear completed tasks', error);
+      message.error('清除已完成任务失败');
+    }
+  };
+
+  const handleCreateCopyItem = () => {
+    setEditingCopyItem(null);
+    setCopyEditorOpen(true);
+  };
+
+  const handleEditCopyItem = async (id) => {
+    try {
+      const item = await copyApi.get(id);
+      setEditingCopyItem(item);
+      setCopyEditorOpen(true);
+    } catch (error) {
+      console.error('Failed to load copy item', error);
+      message.error('加载复制内容失败');
+    }
+  };
+
+  const handleSaveCopyItem = async (input) => {
+    try {
+      const item = editingCopyItem
+        ? await copyApi.update(editingCopyItem.id, input)
+        : await copyApi.create(input);
+      setCopyItems((current) => sortCopyItems(upsertById(current, item)));
+      setCopyEditorOpen(false);
+      setEditingCopyItem(null);
+      setView('copy');
+    } catch (error) {
+      console.error('Failed to save copy item', error);
+      message.error('保存复制内容失败');
+      throw error;
+    }
+  };
+
+  const handleDeleteCopyItem = async (id) => {
+    try {
+      await copyApi.remove(id);
+      setCopyItems((current) => current.filter((item) => item.id !== id));
+    } catch (error) {
+      console.error('Failed to delete copy item', error);
+      message.error('删除复制内容失败');
+    }
+  };
+
+  const handleReorderCopyItems = async (ids) => {
+    try {
+      const nextItems = reorderCopyItems(copyItems, ids);
+      await copyApi.reorder(ids);
+      setCopyItems(nextItems);
+    } catch (error) {
+      console.error('Failed to reorder copy items', error);
+      message.error('复制内容排序失败');
+    }
+  };
+
+  const handleCopyItem = async (id) => {
+    try {
+      const payload = await copyApi.payload(id);
+      if (payload.imageDataUrls?.length > 0) {
+        try {
+          await copyApi.copyImageFiles(id);
+        } catch (fileError) {
+          console.warn('File clipboard copy failed, falling back to native image', fileError);
+          try {
+            await writeNativeImage(payload.imageDataUrls[0]);
+          } catch (imageError) {
+            console.warn('Native image clipboard copy failed, falling back to HTML/text', imageError);
+            await writeHtmlOrText(payload);
+          }
+        }
+      } else {
+        await writeHtmlOrText(payload);
+      }
+      showCopyNotice('已复制');
+      message.success('已复制');
+    } catch (error) {
+      console.error('Failed to copy item', error);
+      showCopyNotice('复制失败');
+      message.error('复制失败');
+    }
+  };
+  const handleClose = async () => {
+    try {
+      await settingsApi.close();
+    } catch (error) {
+      console.error('Failed to close window', error);
+      message.error('关闭窗口失败');
+    }
+  };
 
   return (
-    <ConfigProvider locale={antdLocale}>
-      <Layout className="app" style={{ height: '100vh' }}>
-        <TitleBar />
-        <Content className="container" style={{ padding: '10px 20px' }}>
-          <Flex vertical gap={10} style={{ height: '100%' }}>
-            <TodoInput
-              onAddTodo={handleAddTodo}
-              isImportant={isImportant}
-              onToggleImportant={() => setIsImportant(!isImportant)}
-            />
-            <TodoStats 
-              total={totalTodos} 
-              completed={completedTodos} 
+    <Layout className="app">
+      <div className="panel">
+        <TitleBar settings={settings} onPatchSettings={patchSettings} onClose={handleClose} />
+        {copyNotice && (
+          <div className="copy-notice" role="status" aria-live="polite">
+            {copyNotice}
+          </div>
+        )}
+        <Content className="container">
+          <Flex vertical gap={10} className="content-stack">
+            <TodoInput onAddTodo={handleAddTodo} />
+            <div className="settings-row">
+              <Text type="secondary">透明度</Text>
+              <Slider
+                min={0.05}
+                max={0.85}
+                step={0.05}
+                value={settings.opacity}
+                onChange={(opacity) => setSettings((current) => ({ ...current, opacity }))}
+                onChangeComplete={(opacity) => patchSettings({ opacity })}
+                tooltip={{ formatter: (value) => `${Math.round(value * 100)}%` }}
+              />
+            </div>
+            <TodoStats
+              total={todos.length}
+              completed={completedTodos}
               onClearCompleted={handleClearCompleted}
             />
-            <div style={{ 
-              flex: 1, 
-              overflow: 'auto',
-              marginLeft: '-14px',
-              marginRight: '-4px'
-               }}>
-              <TodoList
-                todos={todos}
-                onToggleComplete={handleToggleComplete}
-                onDelete={handleDelete}
-                onEdit={handleEdit}
-                onReorder={handleReorder}
-              />
+            <Segmented
+              block
+              size="small"
+              className="view-switch"
+              value={view}
+              onChange={setView}
+              options={[
+                { label: `当前 ${todos.length}`, value: 'active' },
+                { label: `历史 ${history.length}`, value: 'history' },
+                { label: `复制 ${copyItems.length}`, value: 'copy' },
+              ]}
+            />
+            <div className="list-shell">
+              {view === 'active' && (
+                <TodoList
+                  todos={todos}
+                  onToggleDone={handleToggleDone}
+                  onDelete={handleDelete}
+                  onEdit={handleEdit}
+                  onReorder={handleReorder}
+                />
+              )}
+              {view === 'history' && <HistoryList tasks={history} />}
+              {view === 'copy' && (
+                <CopyList
+                  items={copyItems}
+                  onCreate={handleCreateCopyItem}
+                  onCopy={handleCopyItem}
+                  onEdit={handleEditCopyItem}
+                  onDelete={handleDeleteCopyItem}
+                  onReorder={handleReorderCopyItems}
+                />
+              )}
             </div>
           </Flex>
         </Content>
-      </Layout>
-    </ConfigProvider>
+        {loading && <div className="loading-mask">加载中...</div>}
+        <CopyItemEditor
+          open={copyEditorOpen}
+          item={editingCopyItem}
+          onCancel={() => {
+            setCopyEditorOpen(false);
+            setEditingCopyItem(null);
+          }}
+          onSave={handleSaveCopyItem}
+        />
+      </div>
+    </Layout>
   );
 }
 

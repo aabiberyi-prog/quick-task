@@ -1,51 +1,59 @@
-import { useState } from 'react';
-import { Button, Space } from 'antd';
-import { PushpinOutlined, PushpinFilled, MinusOutlined, CloseOutlined } from '@ant-design/icons';
-import { useTranslation } from 'react-i18next';
+import { Button, Space, Typography } from 'antd';
+import {
+  CloseOutlined,
+  LockOutlined,
+  PushpinFilled,
+  PushpinOutlined,
+  UnlockOutlined,
+} from '@ant-design/icons';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
-function TitleBar() {
-  const { t } = useTranslation();
-  const [isPinned, setIsPinned] = useState(false);
+const { Text } = Typography;
 
-  const handleClose = () => {
-    window.electronAPI.closeWindow();
-  };
+function TitleBar({ settings, onPatchSettings, onClose }) {
+  const locked = Boolean(settings?.locked);
+  const alwaysOnTop = Boolean(settings?.alwaysOnTop);
 
-  const handleMinimize = () => {
-    window.electronAPI.minimizeWindow();
-  };
+  const startWindowDrag = async (event) => {
+    if (event.button !== 0) return;
 
-  const handlePin = async () => {
-    const newPinnedState = !isPinned;
-    setIsPinned(newPinnedState);
-    await window.electronAPI.toggleAlwaysOnTop(newPinnedState);
+    try {
+      await getCurrentWindow().startDragging();
+    } catch (error) {
+      console.error('Failed to start window drag', error);
+    }
   };
 
   return (
     <div className="titlebar">
-      <div style={{ flex: 1 }}></div>
+      <div className="titlebar-drag-zone" data-tauri-drag-region onPointerDown={startWindowDrag}>
+        <Text className="titlebar-title" data-tauri-drag-region>
+          桌面任务
+        </Text>
+      </div>
       <Space size={2} className="titlebar-actions">
         <Button
           type="text"
           size="small"
-          icon={isPinned ? <PushpinFilled /> : <PushpinOutlined />}
-          onClick={handlePin}
-          title={t('titlebar.pin')}
-          className={isPinned ? 'titlebar-btn-pinned' : ''}
+          icon={locked ? <LockOutlined /> : <UnlockOutlined />}
+          onClick={() => onPatchSettings({ locked: !locked })}
+          title={locked ? '解锁尺寸' : '锁定尺寸'}
+          className={locked ? 'titlebar-btn-active' : ''}
         />
         <Button
           type="text"
           size="small"
-          icon={<MinusOutlined />}
-          onClick={handleMinimize}
-          title={t('titlebar.minimize')}
+          icon={alwaysOnTop ? <PushpinFilled /> : <PushpinOutlined />}
+          onClick={() => onPatchSettings({ alwaysOnTop: !alwaysOnTop })}
+          title={alwaysOnTop ? '取消置顶' : '始终置顶'}
+          className={alwaysOnTop ? 'titlebar-btn-active' : ''}
         />
         <Button
           type="text"
           size="small"
           icon={<CloseOutlined />}
-          onClick={handleClose}
-          title={t('titlebar.close')}
+          onClick={onClose}
+          title="关闭"
           danger
           className="titlebar-btn-close"
         />
@@ -55,4 +63,3 @@ function TitleBar() {
 }
 
 export default TitleBar;
-

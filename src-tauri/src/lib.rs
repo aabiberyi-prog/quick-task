@@ -1,353 +1,1519 @@
-use std::fs;
-use tauri::Manager;
-use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
-use tauri::menu::{Menu, MenuItem, Submenu, CheckMenuItemBuilder};
+﻿use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
 
-// 窗口状态结构
-#[derive(Serialize, Deserialize, Debug)]
+const TASKS_FILE: &str = "tasks.json";
+const SETTINGS_FILE: &str = "settings.json";
+const COPY_ITEMS_FILE: &str = "copy-items.json";
+const COPY_ASSETS_DIR: &str = "copy-assets";
+const COPY_FILE_CLIPBOARD_DIR: &str = "copy-file-clipboard";
+const SCHEMA_VERSION: u32 = 1;
+const MAX_COPY_IMAGES: usize = 20;
+const MAX_COPY_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+const MIN_WINDOW_WIDTH: u32 = 260;
+const MIN_WINDOW_HEIGHT: u32 = 320;
+const MINIMIZED_WINDOW_POSITION_SENTINEL: i32 = -30000;
+const STARTUP_REGISTRY_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_REGISTRY_VALUE_NAME: &str = "Desktop Todo";
+#[cfg(windows)]
+const DROPFILES_HEADER_BYTES: usize = 20;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Task {
+    id: String,
+    title: String,
+    done: bool,
+    order: i32,
+    created_at: String,
+    updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    completed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archived_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskPatch {
+    id: String,
+    title: Option<String>,
+    done: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WindowState {
-    width: u32,
-    height: u32,
     x: i32,
     y: i32,
+    width: u32,
+    height: u32,
 }
 
-// 保存待办事项
-#[tauri::command]
-fn save_todos(app: tauri::AppHandle, todos: String) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|e| e.to_string())?;
-    
-    // 确保目录存在
-    fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
-    
-    let todos_path = app_dir.join("todos.json");
-    fs::write(todos_path, todos).map_err(|e| e.to_string())?;
-    
-    Ok(())
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings {
+    opacity: f64,
+    always_on_top: bool,
+    locked: bool,
+    hover_boost: bool,
+    close_to_tray: bool,
+    window: WindowState,
+    schema_version: u32,
 }
 
-// 加载待办事项
-#[tauri::command]
-fn load_todos(app: tauri::AppHandle) -> Result<String, String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|e| e.to_string())?;
-    
-    let todos_path = app_dir.join("todos.json");
-    
-    if todos_path.exists() {
-        fs::read_to_string(todos_path).map_err(|e| e.to_string())
-    } else {
-        Ok("[]".to_string())
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SettingsPatch {
+    opacity: Option<f64>,
+    always_on_top: Option<bool>,
+    locked: Option<bool>,
+    hover_boost: Option<bool>,
+    close_to_tray: Option<bool>,
+    window: Option<WindowState>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TasksFile {
+    schema_version: u32,
+    tasks: Vec<Task>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyImage {
+    id: String,
+    file_name: String,
+    mime_type: String,
+    relative_path: String,
+    size_bytes: u64,
+    created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyItem {
+    id: String,
+    title: String,
+    text: String,
+    images: Vec<CopyImage>,
+    order: i32,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyItemSummary {
+    id: String,
+    title: String,
+    text: String,
+    images: Vec<CopyImage>,
+    order: i32,
+    created_at: String,
+    updated_at: String,
+}
+
+impl From<CopyItem> for CopyItemSummary {
+    fn from(item: CopyItem) -> Self {
+        Self {
+            id: item.id,
+            title: item.title,
+            text: item.text,
+            images: item.images,
+            order: item.order,
+            created_at: item.created_at,
+            updated_at: item.updated_at,
+        }
     }
 }
 
-// 保存窗口状态
-#[tauri::command]
-fn save_window_state(app: tauri::AppHandle, width: u32, height: u32, x: i32, y: i32) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|e| e.to_string())?;
-    
-    fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
-    
-    let state = WindowState { width, height, x, y };
-    let state_json = serde_json::to_string(&state).map_err(|e| e.to_string())?;
-    
-    let state_path = app_dir.join("window_state.json");
-    fs::write(state_path, state_json).map_err(|e| e.to_string())?;
-    
-    Ok(())
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyImageInput {
+    id: Option<String>,
+    file_name: String,
+    mime_type: String,
+    data_url: Option<String>,
 }
 
-// 加载窗口状态
-fn load_window_state(app: &tauri::AppHandle) -> Option<WindowState> {
-    let app_dir = app.path().app_data_dir().ok()?;
-    let state_path = app_dir.join("window_state.json");
-    
-    if state_path.exists() {
-        let state_json = fs::read_to_string(state_path).ok()?;
-        serde_json::from_str(&state_json).ok()
-    } else {
-        None
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyItemInput {
+    title: String,
+    text: String,
+    images: Vec<CopyImageInput>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyItemsFile {
+    schema_version: u32,
+    items: Vec<CopyItem>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CopyPayload {
+    html: String,
+    text: String,
+    image_data_urls: Vec<String>,
+}
+
+fn app_data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let app_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    fs::create_dir_all(&app_dir).map_err(|error| error.to_string())?;
+    Ok(app_dir)
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+
+    let raw = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let raw = raw.trim_start_matches('\u{feff}');
+    serde_json::from_str(raw).map(Some).map_err(|error| error.to_string())
+}
+
+fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+
+    let temp_path = path.with_extension("tmp");
+    let raw = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    fs::write(&temp_path, raw).map_err(|error| error.to_string())?;
+
+    if path.exists() {
+        fs::remove_file(path).map_err(|error| error.to_string())?;
+    }
+
+    fs::rename(temp_path, path).map_err(|error| error.to_string())
+}
+
+fn tasks_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(TASKS_FILE))
+}
+
+fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(SETTINGS_FILE))
+}
+
+fn copy_items_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(COPY_ITEMS_FILE))
+}
+
+fn copy_assets_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(COPY_ASSETS_DIR))
+}
+
+fn copy_file_clipboard_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(COPY_FILE_CLIPBOARD_DIR))
+}
+
+fn default_settings() -> Settings {
+    Settings {
+        opacity: 0.25,
+        always_on_top: false,
+        locked: false,
+        hover_boost: true,
+        close_to_tray: true,
+        window: WindowState {
+            x: 0,
+            y: 0,
+            width: 320,
+            height: 480,
+        },
+        schema_version: SCHEMA_VERSION,
     }
 }
 
-// 关闭窗口
-#[tauri::command]
-fn close_window(window: tauri::Window) {
-    window.hide().unwrap();
+fn load_tasks(app: &tauri::AppHandle) -> Result<Vec<Task>, String> {
+    let path = tasks_path(app)?;
+    Ok(read_json::<TasksFile>(&path)?.map(|file| file.tasks).unwrap_or_default())
 }
 
-// 最小化窗口
-#[tauri::command]
-fn minimize_window(window: tauri::Window) -> Result<(), String> {
-    window.minimize().map_err(|e| e.to_string())?;
+fn save_tasks(app: &tauri::AppHandle, tasks: &[Task]) -> Result<(), String> {
+    let path = tasks_path(app)?;
+    write_json(
+        &path,
+        &TasksFile {
+            schema_version: SCHEMA_VERSION,
+            tasks: tasks.to_vec(),
+        },
+    )
+}
+
+fn load_settings(app: &tauri::AppHandle) -> Result<Settings, String> {
+    let path = settings_path(app)?;
+    Ok(read_json::<Settings>(&path)?.unwrap_or_else(default_settings))
+}
+
+fn save_settings(app: &tauri::AppHandle, settings: &Settings) -> Result<(), String> {
+    let path = settings_path(app)?;
+    write_json(&path, settings)
+}
+
+fn load_copy_items(app: &tauri::AppHandle) -> Result<Vec<CopyItem>, String> {
+    let path = copy_items_path(app)?;
+    if let Some(file) = read_json::<CopyItemsFile>(&path)? {
+        if !file.items.is_empty() {
+            return Ok(file.items);
+        }
+    }
+
+    let items = default_copy_items();
+    save_copy_items(app, &items)?;
+    Ok(items)
+}
+
+fn save_copy_items(app: &tauri::AppHandle, items: &[CopyItem]) -> Result<(), String> {
+    let path = copy_items_path(app)?;
+    write_json(
+        &path,
+        &CopyItemsFile {
+            schema_version: SCHEMA_VERSION,
+            items: items.to_vec(),
+        },
+    )
+}
+
+fn default_copy_items() -> Vec<CopyItem> {
+    let now = "0".to_string();
+    vec![CopyItem {
+        id: "copy-template-1".to_string(),
+        title: "试用模板".to_string(),
+        text: "增加需求：\n每个产品一一张图册，随时能够点击复制".to_string(),
+        images: Vec::new(),
+        order: 0,
+        created_at: now.clone(),
+        updated_at: now,
+    }]
+}
+
+fn timestamp() -> String {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis().to_string())
+        .unwrap_or_else(|_| "0".to_string())
+}
+
+fn next_id() -> String {
+    format!("task-{}", timestamp())
+}
+
+fn next_copy_item_id() -> String {
+    format!("copy-{}", timestamp())
+}
+
+fn next_copy_image_id(index: usize) -> String {
+    format!("image-{}-{}", timestamp(), index)
+}
+
+fn validate_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 200 {
+        return Err("title length must be 1-200".to_string());
+    }
+    Ok(title.to_string())
+}
+
+fn validate_copy_title(title: &str) -> Result<String, String> {
+    let title = title.trim();
+    if title.is_empty() || title.chars().count() > 120 {
+        return Err("copy title length must be 1-120".to_string());
+    }
+    Ok(title.to_string())
+}
+
+fn validate_copy_image_count(count: usize) -> Result<(), String> {
+    if count > MAX_COPY_IMAGES {
+        return Err(format!("copy item can contain at most {} images", MAX_COPY_IMAGES));
+    }
     Ok(())
 }
 
-// 切换窗口置顶
-#[tauri::command]
-fn toggle_always_on_top(window: tauri::Window, flag: bool) -> Result<(), String> {
-    window.set_always_on_top(flag).map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-// 保存语言设置
-#[tauri::command]
-fn save_language(app: tauri::AppHandle, language: String) -> Result<(), String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|e| e.to_string())?;
-    
-    fs::create_dir_all(&app_dir).map_err(|e| e.to_string())?;
-    
-    let lang_path = app_dir.join("language.txt");
-    fs::write(lang_path, language).map_err(|e| e.to_string())?;
-    
-    Ok(())
-}
-
-// 加载语言设置
-#[tauri::command]
-fn load_language(app: tauri::AppHandle) -> Result<String, String> {
-    let app_dir = app.path().app_data_dir()
-        .map_err(|e| e.to_string())?;
-    
-    let lang_path = app_dir.join("language.txt");
-    
-    if lang_path.exists() {
-        fs::read_to_string(lang_path).map_err(|e| e.to_string())
-    } else {
-        // 默认英文
-        Ok("en-US".to_string())
+fn image_extension(mime_type: &str) -> Option<&'static str> {
+    match mime_type.to_ascii_lowercase().as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        _ => None,
     }
 }
 
-// 启用开机自启动
-#[tauri::command]
-fn enable_autostart(app: tauri::AppHandle) -> Result<(), String> {
-    app.autolaunch().enable()
-        .map_err(|e| e.to_string())
+fn sanitize_file_name(file_name: &str) -> String {
+    let base_name = Path::new(file_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image");
+    let sanitized: String = base_name
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+
+    if sanitized.is_empty() {
+        "image".to_string()
+    } else {
+        sanitized
+    }
 }
 
-// 禁用开机自启动
-#[tauri::command]
-fn disable_autostart(app: tauri::AppHandle) -> Result<(), String> {
-    app.autolaunch().disable()
-        .map_err(|e| e.to_string())
+fn png_export_file_name(file_name: &str, index: usize) -> String {
+    let stem = Path::new(file_name)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("image");
+    let stem = sanitize_file_name(stem);
+
+    if index == 0 {
+        format!("{}.png", stem)
+    } else {
+        format!("{}-{}.png", stem, index + 1)
+    }
 }
 
-// 检查开机自启动状态
-#[tauri::command]
-fn is_autostart_enabled(app: tauri::AppHandle) -> Result<bool, String> {
-    app.autolaunch().is_enabled()
-        .map_err(|e| e.to_string())
+fn decode_image_data_url(data_url: &str, mime_type: &str) -> Result<Vec<u8>, String> {
+    let Some((header, encoded)) = data_url.split_once(',') else {
+        return Err("image dataUrl is invalid".to_string());
+    };
+    let expected_header = format!("data:{};base64", mime_type);
+    if !header.eq_ignore_ascii_case(&expected_header) {
+        return Err("image dataUrl mime type does not match".to_string());
+    }
+
+    let decoded = BASE64_STANDARD
+        .decode(encoded)
+        .map_err(|error| error.to_string())?;
+    if decoded.len() > MAX_COPY_IMAGE_BYTES {
+        return Err("image exceeds 10MB".to_string());
+    }
+    Ok(decoded)
 }
 
-// 获取应用语言（从配置文件读取，默认英文）
-fn get_app_language(app: &tauri::AppHandle) -> String {
-    if let Ok(app_dir) = app.path().app_data_dir() {
-        let lang_file = app_dir.join("language.txt");
-        if lang_file.exists() {
-            if let Ok(lang) = fs::read_to_string(lang_file) {
-                let lang = lang.trim().to_string();
-                if !lang.is_empty() {
-                    return lang;
-                }
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn text_to_html(value: &str) -> String {
+    escape_html(value).replace("\r\n", "\n").replace('\n', "<br>")
+}
+
+fn validate_window_state(window: WindowState) -> Result<WindowState, String> {
+    if window.width < 260 || window.height < 320 {
+        return Err("window size is below minimum".to_string());
+    }
+    Ok(window)
+}
+
+fn is_active_task(task: &Task) -> bool {
+    task.archived_at.is_none() && task.deleted_at.is_none()
+}
+
+fn is_history_task(task: &Task) -> bool {
+    task.done || task.archived_at.is_some() || task.deleted_at.is_some()
+}
+
+fn copy_image_relative_path(item_id: &str, image_id: &str, mime_type: &str) -> Result<String, String> {
+    let extension = image_extension(mime_type).ok_or_else(|| "unsupported image type".to_string())?;
+    Ok(format!("{}/{}/{}.{}", COPY_ASSETS_DIR, item_id, image_id, extension))
+}
+
+fn copy_asset_path(app: &tauri::AppHandle, relative_path: &str) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(relative_path))
+}
+
+fn create_or_update_copy_image(
+    app: &tauri::AppHandle,
+    item_id: &str,
+    image_input: &CopyImageInput,
+    existing_item: Option<&CopyItem>,
+    index: usize,
+) -> Result<CopyImage, String> {
+    let mime_type = image_input.mime_type.to_ascii_lowercase();
+    image_extension(&mime_type).ok_or_else(|| "unsupported image type".to_string())?;
+
+    if let Some(id) = &image_input.id {
+        if image_input.data_url.is_none() {
+            let image = existing_item
+                .and_then(|item| item.images.iter().find(|image| image.id == *id))
+                .ok_or_else(|| format!("copy image not found: {}", id))?;
+            return Ok(image.clone());
+        }
+    }
+
+    let data_url = image_input
+        .data_url
+        .as_ref()
+        .ok_or_else(|| "new copy image requires dataUrl".to_string())?;
+    let bytes = decode_image_data_url(data_url, &mime_type)?;
+    let image_id = image_input
+        .id
+        .clone()
+        .unwrap_or_else(|| next_copy_image_id(index));
+    let relative_path = copy_image_relative_path(item_id, &image_id, &mime_type)?;
+    let asset_path = copy_asset_path(app, &relative_path)?;
+
+    if let Some(parent) = asset_path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    fs::write(&asset_path, &bytes).map_err(|error| error.to_string())?;
+
+    Ok(CopyImage {
+        id: image_id,
+        file_name: sanitize_file_name(&image_input.file_name),
+        mime_type,
+        relative_path,
+        size_bytes: bytes.len() as u64,
+        created_at: timestamp(),
+    })
+}
+
+fn remove_unused_copy_images(app: &tauri::AppHandle, old_item: &CopyItem, next_images: &[CopyImage]) {
+    let next_ids: HashSet<&str> = next_images.iter().map(|image| image.id.as_str()).collect();
+    for image in old_item.images.iter().filter(|image| !next_ids.contains(image.id.as_str())) {
+        if let Ok(path) = copy_asset_path(app, &image.relative_path) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn remove_copy_item_assets(app: &tauri::AppHandle, item_id: &str) {
+    if let Ok(dir) = copy_assets_dir(app).map(|base| base.join(item_id)) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+fn encode_image_as_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let image = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let mut output = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut output, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?;
+    Ok(output.into_inner())
+}
+
+fn export_copy_images_as_png(app: &tauri::AppHandle, item: &CopyItem) -> Result<Vec<PathBuf>, String> {
+    if item.images.is_empty() {
+        return Err("copy item has no images".to_string());
+    }
+
+    let export_dir = copy_file_clipboard_dir(app)?.join(&item.id);
+    if export_dir.exists() {
+        fs::remove_dir_all(&export_dir).map_err(|error| error.to_string())?;
+    }
+    fs::create_dir_all(&export_dir).map_err(|error| error.to_string())?;
+
+    let mut paths = Vec::with_capacity(item.images.len());
+    for (index, image) in item.images.iter().enumerate() {
+        let source_path = copy_asset_path(app, &image.relative_path)?;
+        let bytes = fs::read(&source_path).map_err(|error| error.to_string())?;
+        let png_bytes = encode_image_as_png(&bytes)?;
+        let export_path = export_dir.join(png_export_file_name(&image.file_name, index));
+        fs::write(&export_path, png_bytes).map_err(|error| error.to_string())?;
+        paths.push(export_path);
+    }
+
+    Ok(paths)
+}
+
+fn build_copy_payload(item: &CopyItem, image_data_urls: &[String]) -> CopyPayload {
+    let mut html = String::from("<div>");
+    if !item.text.trim().is_empty() {
+        html.push_str("<div>");
+        html.push_str(&text_to_html(&item.text));
+        html.push_str("</div>");
+    }
+    for (image, data_url) in item.images.iter().zip(image_data_urls.iter()) {
+        html.push_str("<div><img src=\"");
+        html.push_str(&escape_html(data_url));
+        html.push_str("\" alt=\"");
+        html.push_str(&escape_html(&image.file_name));
+        html.push_str("\" style=\"max-width:100%;height:auto;\"></div>");
+    }
+    html.push_str("</div>");
+
+    let text = item.text.trim().to_string();
+
+    CopyPayload {
+        html,
+        text,
+        image_data_urls: image_data_urls.to_vec(),
+    }
+}
+
+#[cfg(windows)]
+fn build_dropfiles_clipboard_data(paths: &[PathBuf]) -> Result<Vec<u8>, String> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if paths.is_empty() {
+        return Err("no image files to copy".to_string());
+    }
+
+    let mut bytes = vec![0; DROPFILES_HEADER_BYTES];
+    bytes[0..4].copy_from_slice(&(DROPFILES_HEADER_BYTES as u32).to_le_bytes());
+    bytes[16..20].copy_from_slice(&1u32.to_le_bytes());
+
+    for path in paths {
+        for unit in path.as_os_str().encode_wide().chain(std::iter::once(0)) {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+    }
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+
+    Ok(bytes)
+}
+
+#[cfg(windows)]
+fn preferred_drop_effect_copy_data() -> [u8; 4] {
+    1u32.to_le_bytes()
+}
+
+#[cfg(windows)]
+fn write_file_paths_to_clipboard(paths: &[PathBuf]) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const CF_HDROP: u32 = 15;
+    const GMEM_MOVEABLE: u32 = 0x0002;
+    const PREFERRED_DROP_EFFECT: &[u16] = &[
+        'P' as u16, 'r' as u16, 'e' as u16, 'f' as u16, 'e' as u16, 'r' as u16, 'r' as u16,
+        'e' as u16, 'd' as u16, ' ' as u16, 'D' as u16, 'r' as u16, 'o' as u16, 'p' as u16,
+        'E' as u16, 'f' as u16, 'f' as u16, 'e' as u16, 'c' as u16, 't' as u16, 0,
+    ];
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn OpenClipboard(hwnd_new_owner: *mut c_void) -> i32;
+        fn CloseClipboard() -> i32;
+        fn EmptyClipboard() -> i32;
+        fn RegisterClipboardFormatW(format: *const u16) -> u32;
+        fn SetClipboardData(format: u32, data: *mut c_void) -> *mut c_void;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+        fn GlobalFree(memory: *mut c_void) -> *mut c_void;
+        fn GlobalLock(memory: *mut c_void) -> *mut c_void;
+        fn GlobalUnlock(memory: *mut c_void) -> i32;
+    }
+
+    struct ClipboardGuard;
+    impl Drop for ClipboardGuard {
+        fn drop(&mut self) {
+            unsafe {
+                CloseClipboard();
             }
         }
     }
-    // 默认英文
-    String::from("en-US")
+
+    unsafe fn set_clipboard_bytes(format: u32, bytes: &[u8]) -> Result<(), String> {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+        if memory.is_null() {
+            return Err(format!(
+                "GlobalAlloc failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        let locked = GlobalLock(memory);
+        if locked.is_null() {
+            GlobalFree(memory);
+            return Err(format!(
+                "GlobalLock failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        ptr::copy_nonoverlapping(bytes.as_ptr(), locked.cast::<u8>(), bytes.len());
+        GlobalUnlock(memory);
+
+        if SetClipboardData(format, memory).is_null() {
+            GlobalFree(memory);
+            return Err(format!(
+                "SetClipboardData failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        Ok(())
+    }
+
+    let dropfiles = build_dropfiles_clipboard_data(paths)?;
+    let drop_effect = preferred_drop_effect_copy_data();
+
+    unsafe {
+        if OpenClipboard(ptr::null_mut()) == 0 {
+            return Err(format!(
+                "OpenClipboard failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let _guard = ClipboardGuard;
+
+        if EmptyClipboard() == 0 {
+            return Err(format!(
+                "EmptyClipboard failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        let drop_effect_format = RegisterClipboardFormatW(PREFERRED_DROP_EFFECT.as_ptr());
+        if drop_effect_format == 0 {
+            return Err(format!(
+                "RegisterClipboardFormatW failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+
+        set_clipboard_bytes(CF_HDROP, &dropfiles)?;
+        set_clipboard_bytes(drop_effect_format, &drop_effect)?;
+    }
+
+    Ok(())
 }
 
-// 构建托盘菜单
-fn build_tray_menu(app: &tauri::AppHandle, current_lang: &str) -> Result<Menu<tauri::Wry>, tauri::Error> {
-    let is_chinese = current_lang.starts_with("zh");
-    
-    let (show_text, lang_text, autostart_text, quit_text) = if is_chinese {
-        ("显示窗口", "语言", "开机自启", "退出")
-    } else {
-        ("Show Window", "Language", "Auto Launch", "Quit")
+#[cfg(not(windows))]
+fn write_file_paths_to_clipboard(_paths: &[PathBuf]) -> Result<(), String> {
+    Err("file clipboard is only supported on Windows".to_string())
+}
+
+fn apply_settings_to_window(window: &WebviewWindow, settings: &Settings) -> Result<(), String> {
+    window
+        .set_always_on_top(settings.always_on_top)
+        .map_err(|error| error.to_string())?;
+    window
+        .set_resizable(!settings.locked)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn clamp_window_state(window: &WebviewWindow, state: WindowState) -> WindowState {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())
+        .or_else(|| window.available_monitors().ok().and_then(|mut monitors| monitors.pop()));
+
+    let Some(monitor) = monitor else {
+        return state;
     };
-    
-    // 语言子菜单项
-    let zh_cn = MenuItem::with_id(app, "lang_zh", "简体中文", true, None::<&str>)?;
-    let en_us = MenuItem::with_id(app, "lang_en", "English", true, None::<&str>)?;
-    
-    // 创建语言子菜单
-    let lang_submenu = Submenu::with_items(app, lang_text, true, &[&zh_cn, &en_us])?;
-    
-    // 检查当前开机自启动状态
-    let is_autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-    
-    // 主菜单项
-    let show_item = MenuItem::with_id(app, "show", show_text, true, None::<&str>)?;
-    let autostart_item = CheckMenuItemBuilder::with_id("autostart", autostart_text)
-        .checked(is_autostart_enabled)
-        .build(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", quit_text, true, None::<&str>)?;
-    
-    // 组装菜单
-    Menu::with_items(app, &[&show_item, &autostart_item, &lang_submenu, &quit_item])
+
+    let position = monitor.position();
+    let size = monitor.size();
+    let titlebar_visible_width = 120;
+    let titlebar_visible_height = 34;
+    let max_x = position.x + size.width as i32 - titlebar_visible_width;
+    let max_y = position.y + size.height as i32 - titlebar_visible_height;
+
+    WindowState {
+        x: state.x.clamp(position.x, max_x.max(position.x)),
+        y: state.y.clamp(position.y, max_y.max(position.y)),
+        width: state.width.max(MIN_WINDOW_WIDTH),
+        height: state.height.max(MIN_WINDOW_HEIGHT),
+    }
 }
 
+fn is_top_left_minimum_window_snapshot(state: &WindowState) -> bool {
+    state.x == 0
+        && state.y == 0
+        && state.width <= MIN_WINDOW_WIDTH
+        && state.height <= MIN_WINDOW_HEIGHT
+}
+
+fn is_invalid_window_snapshot(state: &WindowState) -> bool {
+    state.x <= MINIMIZED_WINDOW_POSITION_SENTINEL
+        || state.y <= MINIMIZED_WINDOW_POSITION_SENTINEL
+        || state.width < MIN_WINDOW_WIDTH
+        || state.height < MIN_WINDOW_HEIGHT
+}
+
+fn should_save_window_snapshot(
+    current: &WindowState,
+    next: &WindowState,
+    is_visible: bool,
+    is_minimized: bool,
+) -> bool {
+    if !is_visible || is_minimized {
+        return false;
+    }
+
+    if is_invalid_window_snapshot(next) {
+        return false;
+    }
+
+    if is_top_left_minimum_window_snapshot(next) && !is_top_left_minimum_window_snapshot(current) {
+        return false;
+    }
+
+    true
+}
+
+fn save_window_snapshot(app: &tauri::AppHandle, window: &WebviewWindow) -> Result<(), String> {
+    let size = window.outer_size().map_err(|error| error.to_string())?;
+    let position = window.outer_position().map_err(|error| error.to_string())?;
+    let mut settings = load_settings(app)?;
+    let next_window = WindowState {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    };
+    let is_visible = window.is_visible().unwrap_or(true);
+    let is_minimized = window.is_minimized().unwrap_or(false);
+
+    if !should_save_window_snapshot(&settings.window, &next_window, is_visible, is_minimized) {
+        return Ok(());
+    }
+
+    settings.window = next_window;
+    save_settings(app, &settings)
+}
+
+fn save_main_window_snapshot(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = save_window_snapshot(app, &window);
+    }
+}
+
+fn startup_registry_value_name() -> &'static str {
+    STARTUP_REGISTRY_VALUE_NAME
+}
+
+fn startup_registry_value_data(exe_path: &Path) -> String {
+    format!("\"{}\"", exe_path.display())
+}
+
+fn startup_registry_args(exe_path: &Path) -> Vec<String> {
+    vec![
+        "add".to_string(),
+        STARTUP_REGISTRY_KEY.to_string(),
+        "/v".to_string(),
+        startup_registry_value_name().to_string(),
+        "/t".to_string(),
+        "REG_SZ".to_string(),
+        "/d".to_string(),
+        startup_registry_value_data(exe_path),
+        "/f".to_string(),
+    ]
+}
+
+#[cfg(windows)]
+fn ensure_startup_registration() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+    let exe_path = std::env::current_exe().map_err(|error| error.to_string())?;
+    let output = std::process::Command::new("reg")
+        .args(startup_registry_args(&exe_path))
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|error| error.to_string())?;
+
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if stderr.is_empty() { stdout } else { stderr })
+    }
+}
+
+#[cfg(not(windows))]
+fn ensure_startup_registration() -> Result<(), String> {
+    Ok(())
+}
+
+#[tauri::command]
+fn list_tasks(app: tauri::AppHandle) -> Result<Vec<Task>, String> {
+    let mut tasks: Vec<Task> = load_tasks(&app)?
+        .into_iter()
+        .filter(is_active_task)
+        .collect();
+    tasks.sort_by_key(|task| task.order);
+    Ok(tasks)
+}
+
+#[tauri::command]
+fn list_history_tasks(app: tauri::AppHandle) -> Result<Vec<Task>, String> {
+    let mut tasks: Vec<Task> = load_tasks(&app)?
+        .into_iter()
+        .filter(is_history_task)
+        .collect();
+    tasks.sort_by_key(|task| task.order);
+    Ok(tasks)
+}
+
+#[tauri::command]
+fn create_task(app: tauri::AppHandle, title: String) -> Result<Task, String> {
+    let mut tasks = load_tasks(&app)?;
+    let now = timestamp();
+    let order = tasks
+        .iter()
+        .filter(|task| is_active_task(task))
+        .map(|task| task.order)
+        .max()
+        .unwrap_or(-1)
+        + 1;
+    let task = Task {
+        id: next_id(),
+        title: validate_title(&title)?,
+        done: false,
+        order,
+        created_at: now.clone(),
+        updated_at: now,
+        completed_at: None,
+        archived_at: None,
+        deleted_at: None,
+    };
+
+    tasks.push(task.clone());
+    save_tasks(&app, &tasks)?;
+    Ok(task)
+}
+
+#[tauri::command]
+fn update_task(app: tauri::AppHandle, patch: TaskPatch) -> Result<Task, String> {
+    let mut tasks = load_tasks(&app)?;
+    let Some(index) = tasks
+        .iter()
+        .position(|task| task.id == patch.id && is_active_task(task))
+    else {
+        return Err(format!("task not found: {}", patch.id));
+    };
+    let now = timestamp();
+
+    if let Some(title) = patch.title {
+        tasks[index].title = validate_title(&title)?;
+    }
+
+    if let Some(done) = patch.done {
+        tasks[index].done = done;
+        if done && tasks[index].completed_at.is_none() {
+            tasks[index].completed_at = Some(now.clone());
+        }
+        if !done {
+            tasks[index].completed_at = None;
+        }
+    }
+
+    tasks[index].updated_at = now;
+    let task = tasks[index].clone();
+    save_tasks(&app, &tasks)?;
+    Ok(task)
+}
+
+#[tauri::command]
+fn delete_task(app: tauri::AppHandle, id: String) -> Result<Task, String> {
+    let mut tasks = load_tasks(&app)?;
+    let Some(index) = tasks
+        .iter()
+        .position(|task| task.id == id && is_active_task(task))
+    else {
+        return Err(format!("task not found: {}", id));
+    };
+
+    let now = timestamp();
+    tasks[index].deleted_at = Some(now.clone());
+    tasks[index].updated_at = now;
+    let task = tasks[index].clone();
+    save_tasks(&app, &tasks)?;
+    Ok(task)
+}
+
+#[tauri::command]
+fn clear_completed_tasks(app: tauri::AppHandle) -> Result<Vec<Task>, String> {
+    let mut tasks = load_tasks(&app)?;
+    let now = timestamp();
+    let mut changed = false;
+
+    for task in tasks.iter_mut().filter(|task| is_active_task(task) && task.done) {
+        task.archived_at = Some(now.clone());
+        task.updated_at = now.clone();
+        changed = true;
+    }
+
+    if changed {
+        save_tasks(&app, &tasks)?;
+    }
+
+    let mut active_tasks: Vec<Task> = tasks.into_iter().filter(is_active_task).collect();
+    active_tasks.sort_by_key(|task| task.order);
+    Ok(active_tasks)
+}
+
+#[tauri::command]
+fn reorder_tasks(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let mut tasks = load_tasks(&app)?;
+    let active_ids: HashSet<String> = tasks
+        .iter()
+        .filter(|task| is_active_task(task))
+        .map(|task| task.id.clone())
+        .collect();
+
+    if ids.len() != active_ids.len() {
+        return Err("reorder ids must contain the exact current task set".to_string());
+    }
+
+    let mut seen = HashSet::new();
+    for id in &ids {
+        if !active_ids.contains(id) {
+            return Err(format!("unknown task id: {}", id));
+        }
+        if !seen.insert(id.as_str()) {
+            return Err(format!("duplicate task id: {}", id));
+        }
+    }
+
+    for (order, id) in ids.iter().enumerate() {
+        if let Some(task) = tasks.iter_mut().find(|task| task.id == *id) {
+            task.order = order as i32;
+        }
+    }
+
+    save_tasks(&app, &tasks)
+}
+
+#[tauri::command]
+fn list_copy_items(app: tauri::AppHandle) -> Result<Vec<CopyItemSummary>, String> {
+    let mut items = load_copy_items(&app)?;
+    items.sort_by_key(|item| item.order);
+    Ok(items.into_iter().map(CopyItemSummary::from).collect())
+}
+
+#[tauri::command]
+fn get_copy_item(app: tauri::AppHandle, id: String) -> Result<CopyItem, String> {
+    load_copy_items(&app)?
+        .into_iter()
+        .find(|item| item.id == id)
+        .ok_or_else(|| format!("copy item not found: {}", id))
+}
+
+#[tauri::command]
+fn create_copy_item(app: tauri::AppHandle, input: CopyItemInput) -> Result<CopyItem, String> {
+    validate_copy_image_count(input.images.len())?;
+
+    let mut items = load_copy_items(&app)?;
+    let now = timestamp();
+    let item_id = next_copy_item_id();
+    let order = items.iter().map(|item| item.order).max().unwrap_or(-1) + 1;
+
+    let mut images = Vec::with_capacity(input.images.len());
+    for (index, image_input) in input.images.iter().enumerate() {
+        images.push(create_or_update_copy_image(&app, &item_id, image_input, None, index)?);
+    }
+
+    let item = CopyItem {
+        id: item_id,
+        title: validate_copy_title(&input.title)?,
+        text: input.text.trim().to_string(),
+        images,
+        order,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    items.push(item.clone());
+    save_copy_items(&app, &items)?;
+    Ok(item)
+}
+
+#[tauri::command]
+fn update_copy_item(
+    app: tauri::AppHandle,
+    id: String,
+    input: CopyItemInput,
+) -> Result<CopyItem, String> {
+    validate_copy_image_count(input.images.len())?;
+
+    let mut items = load_copy_items(&app)?;
+    let Some(index) = items.iter().position(|item| item.id == id) else {
+        return Err(format!("copy item not found: {}", id));
+    };
+
+    let old_item = items[index].clone();
+    let mut images = Vec::with_capacity(input.images.len());
+    for (image_index, image_input) in input.images.iter().enumerate() {
+        images.push(create_or_update_copy_image(
+            &app,
+            &old_item.id,
+            image_input,
+            Some(&old_item),
+            image_index,
+        )?);
+    }
+    remove_unused_copy_images(&app, &old_item, &images);
+
+    items[index].title = validate_copy_title(&input.title)?;
+    items[index].text = input.text.trim().to_string();
+    items[index].images = images;
+    items[index].updated_at = timestamp();
+
+    let item = items[index].clone();
+    save_copy_items(&app, &items)?;
+    Ok(item)
+}
+
+#[tauri::command]
+fn delete_copy_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let mut items = load_copy_items(&app)?;
+    let original_len = items.len();
+    items.retain(|item| item.id != id);
+
+    if items.len() == original_len {
+        return Err(format!("copy item not found: {}", id));
+    }
+
+    remove_copy_item_assets(&app, &id);
+    save_copy_items(&app, &items)
+}
+
+#[tauri::command]
+fn reorder_copy_items(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let mut items = load_copy_items(&app)?;
+    if ids.len() != items.len() {
+        return Err("reorder ids must contain the exact current copy item set".to_string());
+    }
+
+    let item_ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    let mut seen = HashSet::new();
+    for id in &ids {
+        if !item_ids.contains(id.as_str()) {
+            return Err(format!("unknown copy item id: {}", id));
+        }
+        if !seen.insert(id.as_str()) {
+            return Err(format!("duplicate copy item id: {}", id));
+        }
+    }
+
+    for (order, id) in ids.iter().enumerate() {
+        if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
+            item.order = order as i32;
+        }
+    }
+
+    save_copy_items(&app, &items)
+}
+
+#[tauri::command]
+fn get_copy_payload(app: tauri::AppHandle, id: String) -> Result<CopyPayload, String> {
+    let item = get_copy_item(app.clone(), id)?;
+    let mut image_data_urls = Vec::with_capacity(item.images.len());
+
+    for image in &item.images {
+        let path = copy_asset_path(&app, &image.relative_path)?;
+        let bytes = fs::read(path).map_err(|error| error.to_string())?;
+        let encoded = BASE64_STANDARD.encode(bytes);
+        image_data_urls.push(format!("data:{};base64,{}", image.mime_type, encoded));
+    }
+
+    Ok(build_copy_payload(&item, &image_data_urls))
+}
+
+#[tauri::command]
+fn copy_image_files_to_clipboard(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let item = get_copy_item(app.clone(), id)?;
+    let paths = export_copy_images_as_png(&app, &item)?;
+    write_file_paths_to_clipboard(&paths)
+}
+
+#[tauri::command]
+fn get_settings(app: tauri::AppHandle) -> Result<Settings, String> {
+    load_settings(&app)
+}
+
+#[tauri::command]
+fn set_settings(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    patch: SettingsPatch,
+) -> Result<Settings, String> {
+    let old_settings = load_settings(&app)?;
+    let mut next_settings = old_settings.clone();
+
+    if let Some(opacity) = patch.opacity {
+        if !(0.05..=0.85).contains(&opacity) {
+            return Err("opacity must be between 0.05 and 0.85".to_string());
+        }
+        next_settings.opacity = opacity;
+    }
+    if let Some(always_on_top) = patch.always_on_top {
+        next_settings.always_on_top = always_on_top;
+    }
+    if let Some(locked) = patch.locked {
+        next_settings.locked = locked;
+    }
+    if let Some(hover_boost) = patch.hover_boost {
+        next_settings.hover_boost = hover_boost;
+    }
+    if let Some(close_to_tray) = patch.close_to_tray {
+        next_settings.close_to_tray = close_to_tray;
+    }
+    if let Some(window_state) = patch.window {
+        next_settings.window = validate_window_state(window_state)?;
+    }
+
+    apply_settings_to_window(&window, &next_settings)?;
+    if let Err(error) = save_settings(&app, &next_settings) {
+        let _ = apply_settings_to_window(&window, &old_settings);
+        return Err(error);
+    }
+
+    Ok(next_settings)
+}
+
+#[tauri::command]
+fn request_close(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), String> {
+    let settings = load_settings(&app)?;
+    save_window_snapshot(&app, &window)?;
+    if settings.close_to_tray {
+        window.hide().map_err(|error| error.to_string())
+    } else {
+        app.exit(0);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) -> Result<(), String> {
+    save_main_window_snapshot(&app);
+    app.exit(0);
+    Ok(())
+}
+
+fn build_tray_menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, tauri::Error> {
+    let show_item = MenuItem::with_id(app, "show", "显示", true, None::<&str>)?;
+    let hide_item = MenuItem::with_id(app, "hide", "隐藏", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &hide_item, &quit_item])
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn hide_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = save_window_snapshot(app, &window);
+        let _ = window.hide();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn copy_item_for_test() -> CopyItem {
+        CopyItem {
+            id: "copy-1".to_string(),
+            title: "Quote <A>".to_string(),
+            text: "Line 1\nLine 2 & note".to_string(),
+            images: vec![CopyImage {
+                id: "image-1".to_string(),
+                file_name: "a.png".to_string(),
+                mime_type: "image/png".to_string(),
+                relative_path: "copy-assets/copy-1/image-1.png".to_string(),
+                size_bytes: 4,
+                created_at: "now".to_string(),
+            }],
+            order: 0,
+            created_at: "now".to_string(),
+            updated_at: "now".to_string(),
+        }
+    }
+
+    #[test]
+    fn copy_payload_escapes_body_html_and_keeps_plain_text_fallback() {
+        let payload = build_copy_payload(&copy_item_for_test(), &["data:image/png;base64,AAAA".to_string()]);
+
+        assert!(!payload.html.contains("Quote"));
+        assert!(payload.html.contains("Line 2 &amp; note"));
+        assert!(payload.html.contains("data:image/png;base64,AAAA"));
+        assert_eq!(payload.text, "Line 1\nLine 2 & note");
+    }
+
+    #[test]
+    fn copy_payload_exposes_image_data_urls_for_native_clipboard_writes() {
+        let payload = build_copy_payload(&copy_item_for_test(), &["data:image/png;base64,AAAA".to_string()]);
+        let serialized = serde_json::to_value(&payload).unwrap();
+
+        assert_eq!(
+            serialized["imageDataUrls"],
+            serde_json::json!(["data:image/png;base64,AAAA"])
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dropfiles_clipboard_data_contains_wide_file_paths() {
+        let bytes = build_dropfiles_clipboard_data(&[
+            PathBuf::from(r"C:\images\a.png"),
+            PathBuf::from(r"D:\b.jpg"),
+        ])
+        .unwrap();
+
+        assert_eq!(&bytes[0..4], &20u32.to_le_bytes());
+        assert_eq!(&bytes[16..20], &1u32.to_le_bytes());
+
+        let payload: Vec<u16> = bytes[20..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        let expected: Vec<u16> = "C:\\images\\a.png\0D:\\b.jpg\0\0".encode_utf16().collect();
+        assert_eq!(payload, expected);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn preferred_drop_effect_uses_copy_action() {
+        assert_eq!(preferred_drop_effect_copy_data(), 1u32.to_le_bytes());
+    }
+
+    #[test]
+    fn png_export_file_names_always_use_png_extension() {
+        assert_eq!(png_export_file_name("photo.jpg", 0), "photo.png");
+        assert_eq!(png_export_file_name("photo.webp", 1), "photo-2.png");
+        assert_eq!(png_export_file_name("产品 图.gif", 0), "____.png");
+    }
+
+    #[test]
+    fn copy_payload_excludes_title_from_copied_content() {
+        let mut item = copy_item_for_test();
+        item.title = "Internal title".to_string();
+        item.text = "Body text".to_string();
+
+        let payload = build_copy_payload(&item, &["data:image/png;base64,AAAA".to_string()]);
+
+        assert!(!payload.html.contains("Internal title"));
+        assert!(payload.html.contains("Body text"));
+        assert!(payload.html.contains("data:image/png;base64,AAAA"));
+        assert_eq!(payload.text, "Body text");
+    }
+
+    #[test]
+    fn unsupported_copy_image_type_is_rejected() {
+        assert!(image_extension("image/png").is_some());
+        assert!(image_extension("image/bmp").is_none());
+    }
+
+    #[test]
+    fn read_json_accepts_utf8_bom() {
+        let path = std::env::temp_dir().join(format!("copy-items-bom-{}.json", timestamp()));
+        fs::write(&path, "\u{feff}{\"schemaVersion\":1,\"items\":[]}").unwrap();
+
+        let parsed = read_json::<CopyItemsFile>(&path).unwrap().unwrap();
+
+        let _ = fs::remove_file(path);
+        assert_eq!(parsed.schema_version, 1);
+        assert!(parsed.items.is_empty());
+    }
+
+    #[test]
+    fn startup_registry_value_data_quotes_exe_path() {
+        let path = PathBuf::from(r"D:\Desktop Todo\app.exe");
+
+        assert_eq!(startup_registry_value_name(), "Desktop Todo");
+        assert_eq!(startup_registry_value_data(&path), r#""D:\Desktop Todo\app.exe""#);
+    }
+
+    #[test]
+    fn startup_registry_args_target_current_user_run_key() {
+        let args = startup_registry_args(&PathBuf::from(r"D:\Desktop Todo\app.exe"));
+
+        assert_eq!(args[0], "add");
+        assert_eq!(args[1], r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run");
+        assert!(args.contains(&"Desktop Todo".to_string()));
+        assert!(args.contains(&r#""D:\Desktop Todo\app.exe""#.to_string()));
+        assert!(args.contains(&"/f".to_string()));
+    }
+
+    #[test]
+    fn window_snapshot_rejects_hidden_or_minimized_windows() {
+        let current = WindowState {
+            x: 1200,
+            y: 80,
+            width: 360,
+            height: 640,
+        };
+        let next = WindowState {
+            x: 1210,
+            y: 90,
+            width: 370,
+            height: 650,
+        };
+
+        assert!(!should_save_window_snapshot(&current, &next, false, false));
+        assert!(!should_save_window_snapshot(&current, &next, true, true));
+    }
+
+    #[test]
+    fn window_snapshot_rejects_top_left_minimum_overwrite() {
+        let current = WindowState {
+            x: 1200,
+            y: 80,
+            width: 360,
+            height: 640,
+        };
+        let next = WindowState {
+            x: 0,
+            y: 0,
+            width: 260,
+            height: 320,
+        };
+
+        assert!(!should_save_window_snapshot(&current, &next, true, false));
+    }
+
+    #[test]
+    fn window_snapshot_rejects_minimized_sentinel_snapshot() {
+        let current = WindowState {
+            x: 1200,
+            y: 80,
+            width: 360,
+            height: 640,
+        };
+        let next = WindowState {
+            x: -32000,
+            y: -32000,
+            width: 160,
+            height: 28,
+        };
+
+        assert!(!should_save_window_snapshot(&current, &next, true, false));
+    }
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-  tauri::Builder::default()
-    .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![])))
-    .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-      // 当用户尝试打开第二个实例时，显示并聚焦第一个实例的窗口
-      if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.set_focus();
-        let _ = window.unminimize();
-      }
-    }))
-    .setup(|app| {
-      // 读取保存的语言，默认英文
-      let language = get_app_language(&app.handle());
-      
-      // 构建托盘菜单
-      let menu = build_tray_menu(&app.handle(), &language)?;
-      
-      // 创建系统托盘图标（使用 with_id 指定 ID）
-      let _tray = TrayIconBuilder::with_id("main")
-        .icon(app.default_window_icon().unwrap().clone())
-        .tooltip("QuickTask")
-        .menu(&menu)
-        .on_menu_event(|app, event| {
-          // 处理菜单点击事件
-          match event.id().as_ref() {
-            "show" => {
-              if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.set_focus();
-              }
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .setup(|app| {
+            if let Err(error) = ensure_startup_registration() {
+                eprintln!("Failed to register startup item: {}", error);
             }
-            "lang_zh" => {
-              // 切换到中文
-              let _ = save_language(app.clone(), "zh-CN".to_string());
-              // 重建托盘菜单
-              if let Ok(new_menu) = build_tray_menu(&app, "zh-CN") {
-                if let Some(tray) = app.tray_by_id("main") {
-                  let _ = tray.set_menu(Some(new_menu));
-                }
-              }
-              // 通知前端刷新
-              if let Some(window) = app.get_webview_window("main") {
-                let _ = window.eval("window.location.reload()");
-              }
-            }
-            "lang_en" => {
-              // 切换到英文
-              let _ = save_language(app.clone(), "en-US".to_string());
-              // 重建托盘菜单
-              if let Ok(new_menu) = build_tray_menu(&app, "en-US") {
-                if let Some(tray) = app.tray_by_id("main") {
-                  let _ = tray.set_menu(Some(new_menu));
-                }
-              }
-              // 通知前端刷新
-              if let Some(window) = app.get_webview_window("main") {
-                let _ = window.eval("window.location.reload()");
-              }
-            }
-            "autostart" => {
-              // 切换开机自启动
-              let is_enabled = app.autolaunch().is_enabled().unwrap_or(false);
-              if is_enabled {
-                let _ = app.autolaunch().disable();
-              } else {
-                let _ = app.autolaunch().enable();
-              }
-              // 重建托盘菜单以更新复选框状态
-              let language = get_app_language(&app);
-              if let Ok(new_menu) = build_tray_menu(&app, &language) {
-                if let Some(tray) = app.tray_by_id("main") {
-                  let _ = tray.set_menu(Some(new_menu));
-                }
-              }
-            }
-            "quit" => {
-              app.exit(0);
-            }
-            _ => {}
-          }
-        })
-        .on_tray_icon_event(|tray, event| {
-          // 处理左键点击显示窗口
-          if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-          } = event
-          {
-            let app = tray.app_handle();
+
+            let menu = build_tray_menu(&app.handle())?;
+            let _tray = TrayIconBuilder::with_id("main")
+                .icon(app.default_window_icon().unwrap().clone())
+                .tooltip("Desktop Todo")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => show_main_window(app),
+                    "hide" => hide_main_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+
             if let Some(window) = app.get_webview_window("main") {
-              let _ = window.show();
-              let _ = window.set_focus();
+                let settings = load_settings(&app.handle()).unwrap_or_else(|_| default_settings());
+                let window_state = clamp_window_state(&window, settings.window.clone());
+                let _ = window.set_size(Size::Physical(PhysicalSize {
+                    width: window_state.width,
+                    height: window_state.height,
+                }));
+                let _ = window.set_position(Position::Physical(PhysicalPosition {
+                    x: window_state.x,
+                    y: window_state.y,
+                }));
+                let _ = apply_settings_to_window(&window, &settings);
+
+                let app_handle = app.handle().clone();
+                window.on_window_event(move |event| match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        hide_main_window(&app_handle);
+                    }
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) => {
+                        if let Some(window) = app_handle.get_webview_window("main") {
+                            let _ = save_window_snapshot(&app_handle, &window);
+                        }
+                    }
+                    _ => {}
+                });
             }
-          }
+
+            if cfg!(debug_assertions) {
+                app.handle().plugin(
+                    tauri_plugin_log::Builder::default()
+                        .level(log::LevelFilter::Info)
+                        .build(),
+                )?;
+            }
+
+            Ok(())
         })
-        .build(app)?;
-      
-      // 恢复窗口状态
-      if let Some(window) = app.get_webview_window("main") {
-        if let Some(state) = load_window_state(&app.handle()) {
-          // 应用保存的窗口大小和位置
-          let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize {
-            width: state.width,
-            height: state.height,
-          }));
-          let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
-            x: state.x,
-            y: state.y,
-          }));
+        .invoke_handler(tauri::generate_handler![
+            list_tasks,
+            list_history_tasks,
+            create_task,
+            update_task,
+            delete_task,
+            clear_completed_tasks,
+            reorder_tasks,
+            list_copy_items,
+            get_copy_item,
+            create_copy_item,
+            update_copy_item,
+            delete_copy_item,
+            reorder_copy_items,
+            get_copy_payload,
+            copy_image_files_to_clipboard,
+            get_settings,
+            set_settings,
+            request_close,
+            quit_app,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| match event {
+        tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+            save_main_window_snapshot(app_handle);
         }
-        
-        // 监听窗口移动和调整大小事件，自动保存
-        let app_handle = app.handle().clone();
-        window.on_window_event(move |event| {
-          if let tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_) = event {
-            if let Some(window) = app_handle.get_webview_window("main") {
-              if let (Ok(size), Ok(position)) = (window.outer_size(), window.outer_position()) {
-                let _ = save_window_state(
-                  app_handle.clone(),
-                  size.width,
-                  size.height,
-                  position.x,
-                  position.y,
-                );
-              }
-            }
-          }
-        });
-      }
-      
-      if cfg!(debug_assertions) {
-        app.handle().plugin(
-          tauri_plugin_log::Builder::default()
-            .level(log::LevelFilter::Info)
-            .build(),
-        )?;
-      }
-      Ok(())
-    })
-    .invoke_handler(tauri::generate_handler![
-      save_todos,
-      load_todos,
-      close_window,
-      minimize_window,
-      toggle_always_on_top,
-      save_window_state,
-      save_language,
-      load_language,
-      enable_autostart,
-      disable_autostart,
-      is_autostart_enabled
-    ])
-    .run(tauri::generate_context!())
-    .expect("error while running tauri application");
+        _ => {}
+    });
 }
+
