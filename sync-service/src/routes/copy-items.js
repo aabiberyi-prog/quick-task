@@ -2,9 +2,18 @@ import { nanoid } from 'nanoid';
 
 let lastTimestamp = 0;
 
-function nowIso() {
-  const current = Date.now();
-  lastTimestamp = Math.max(current, lastTimestamp + 1);
+function nextIso(db) {
+  const row = db.prepare(`
+    SELECT MAX(timestamp) AS timestamp
+    FROM (
+      SELECT MAX(updated_at) AS timestamp FROM copy_items
+      UNION ALL
+      SELECT MAX(changed_at) AS timestamp FROM changes
+    )
+  `).get();
+  const databaseTimestamp = row?.timestamp ? Date.parse(row.timestamp) : 0;
+  const current = Math.max(Date.now(), databaseTimestamp || 0, lastTimestamp) + 1;
+  lastTimestamp = current;
   return new Date(lastTimestamp).toISOString();
 }
 
@@ -91,7 +100,7 @@ export async function registerCopyItemRoutes(app) {
     const id = nanoid();
     const text = typeof request.body?.text === 'string' ? request.body.text : '';
     const order = Number.isInteger(request.body?.order) ? request.body.order : 0;
-    const createdAt = nowIso();
+    const createdAt = nextIso(app.db);
 
     app.db.transaction(() => {
       app.db.prepare(`
@@ -120,7 +129,7 @@ export async function registerCopyItemRoutes(app) {
     }
 
     const text = typeof request.body?.text === 'string' ? request.body.text : existing.text;
-    const updatedAt = nowIso();
+    const updatedAt = nextIso(app.db);
 
     app.db.transaction(() => {
       app.db.prepare(`
@@ -140,7 +149,7 @@ export async function registerCopyItemRoutes(app) {
       return reply.code(404).send({ error: 'Copy item not found' });
     }
 
-    const deletedAt = nowIso();
+    const deletedAt = nextIso(app.db);
     app.db.transaction(() => {
       app.db.prepare(`
         UPDATE copy_items
@@ -175,7 +184,7 @@ export async function registerCopyItemRoutes(app) {
       return reply.code(400).send({ error: 'ids must match current copy items' });
     }
 
-    const updatedAt = nowIso();
+    const updatedAt = nextIso(app.db);
     app.db.transaction(() => {
       const update = app.db.prepare('UPDATE copy_items SET order_value = ?, updated_at = ? WHERE id = ?');
       ids.forEach((id, index) => {
@@ -187,7 +196,7 @@ export async function registerCopyItemRoutes(app) {
     return reply.code(204).send();
   });
 
-  app.get('/sync/changes', { preHandler: app.authenticate }, async (request) => {
+  app.get('/sync/changes', { preHandler: app.authenticate }, async (request, reply) => {
     const since = request.query.since;
     const hasSince = typeof since === 'string' && since.length > 0;
     let changes;
@@ -206,12 +215,7 @@ export async function registerCopyItemRoutes(app) {
         ORDER BY id ASC
       `).all(Number(since));
     } else {
-      changes = app.db.prepare(`
-        SELECT id, entity_type, entity_id, action, changed_at
-        FROM changes
-        WHERE changed_at > ?
-        ORDER BY id ASC
-      `).all(since);
+      return reply.code(400).send({ error: 'since must be a change id' });
     }
 
     return { changes: changes.map(toChange) };
