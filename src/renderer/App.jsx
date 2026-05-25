@@ -13,6 +13,7 @@ import CopyItemEditor from './components/CopyItemEditor';
 import SyncSettings from './components/SyncSettings';
 import { copyApi, settingsApi, syncApi, taskApi } from './tauri-api';
 import { reorderCopyItems, sortCopyItems } from './domain/copy';
+import { isSyncPaired } from './domain/sync';
 import { sortTasks } from './domain/tasks';
 
 const { Content } = Layout;
@@ -31,7 +32,10 @@ const defaultSettings = {
 
 const defaultSyncSettings = {
   serverUrl: '',
+  deviceToken: null,
   autoClipboardSync: true,
+  lastSyncAt: null,
+  lastChangeId: null,
 };
 
 function sortHistory(tasks) {
@@ -141,6 +145,7 @@ function App() {
         loadedTasks,
         loadedHistory,
         loadedCopyItems,
+        loadedSyncSettings,
       ] = await Promise.all([
         settingsApi.get().catch((error) => {
           console.error('Failed to load settings', error);
@@ -162,13 +167,24 @@ function App() {
           message.error('加载复制内容失败');
           return [];
         }),
+        syncApi.getSettings().catch((error) => {
+          console.error('Failed to load sync settings', error);
+          return defaultSyncSettings;
+        }),
       ]);
 
       try {
+        const nextSyncSettings = { ...defaultSyncSettings, ...loadedSyncSettings };
         setSettings({ ...defaultSettings, ...loadedSettings });
         setTodos(sortTasks(loadedTasks));
         setHistory(sortHistory(loadedHistory));
         setCopyItems(sortCopyItems(loadedCopyItems));
+        setSyncSettings(nextSyncSettings);
+        setSyncStatus((current) => ({
+          ...current,
+          connected: isSyncPaired(nextSyncSettings),
+          lastSyncAt: nextSyncSettings.lastSyncAt || '',
+        }));
       } finally {
         setLoading(false);
         await getCurrentWindow().show();
@@ -203,7 +219,15 @@ function App() {
   const patchSyncSettings = async (patch) => {
     try {
       const nextSettings = await syncApi.setSettings(patch);
-      setSyncSettings((current) => ({ ...defaultSyncSettings, ...current, ...patch, ...nextSettings }));
+      setSyncSettings((current) => {
+        const merged = { ...defaultSyncSettings, ...current, ...patch, ...nextSettings };
+        setSyncStatus((status) => ({
+          ...status,
+          connected: isSyncPaired(merged),
+          lastSyncAt: merged.lastSyncAt || status.lastSyncAt,
+        }));
+        return merged;
+      });
     } catch (error) {
       console.error('Failed to update sync settings', error);
       message.error('同步设置保存失败');
@@ -223,7 +247,14 @@ function App() {
 
   const handlePairDevice = async (input) => {
     try {
-      await syncApi.pairDevice(input);
+      const nextSettings = await syncApi.pairDevice(input);
+      const merged = { ...defaultSyncSettings, ...nextSettings };
+      setSyncSettings(merged);
+      setSyncStatus((current) => ({
+        ...current,
+        connected: true,
+        lastSyncAt: merged.lastSyncAt || '',
+      }));
       message.success('配对成功');
       await refreshSyncDevices();
     } catch (error) {
@@ -249,6 +280,17 @@ function App() {
       if (status && typeof status === 'object') {
         setSyncStatus((current) => ({ ...current, ...status }));
       }
+      const [items, nextSettings] = await Promise.all([
+        copyApi.list(),
+        syncApi.getSettings(),
+      ]);
+      setCopyItems(sortCopyItems(items));
+      setSyncSettings({ ...defaultSyncSettings, ...nextSettings });
+      setSyncStatus((current) => ({
+        ...current,
+        connected: isSyncPaired(nextSettings),
+        lastSyncAt: nextSettings.lastSyncAt || current.lastSyncAt,
+      }));
       message.success('同步完成');
     } catch (error) {
       console.error('Failed to sync now', error);
@@ -367,6 +409,30 @@ function App() {
     }
   };
 
+  const syncCopyItemsAfterLocalChange = async () => {
+    if (!isSyncPaired(syncSettings)) {
+      return;
+    }
+
+    try {
+      await syncApi.syncNow();
+      const [items, nextSettings] = await Promise.all([
+        copyApi.list(),
+        syncApi.getSettings(),
+      ]);
+      setCopyItems(sortCopyItems(items));
+      setSyncSettings({ ...defaultSyncSettings, ...nextSettings });
+      setSyncStatus((current) => ({
+        ...current,
+        connected: true,
+        lastSyncAt: nextSettings.lastSyncAt || current.lastSyncAt,
+      }));
+    } catch (error) {
+      console.warn('Copy item sync failed after local change', error);
+      setSyncStatus((current) => ({ ...current, connected: false, error: '同步失败' }));
+    }
+  };
+
   const handleSaveCopyItem = async (input) => {
     try {
       const item = editingCopyItem
@@ -376,6 +442,7 @@ function App() {
       setCopyEditorOpen(false);
       setEditingCopyItem(null);
       setView('copy');
+      void syncCopyItemsAfterLocalChange();
     } catch (error) {
       console.error('Failed to save copy item', error);
       message.error('保存复制内容失败');
@@ -387,6 +454,7 @@ function App() {
     try {
       await copyApi.remove(id);
       setCopyItems((current) => current.filter((item) => item.id !== id));
+      void syncCopyItemsAfterLocalChange();
     } catch (error) {
       console.error('Failed to delete copy item', error);
       message.error('删除复制内容失败');
@@ -398,6 +466,7 @@ function App() {
       const nextItems = reorderCopyItems(copyItems, ids);
       await copyApi.reorder(ids);
       setCopyItems(nextItems);
+      void syncCopyItemsAfterLocalChange();
     } catch (error) {
       console.error('Failed to reorder copy items', error);
       message.error('复制内容排序失败');

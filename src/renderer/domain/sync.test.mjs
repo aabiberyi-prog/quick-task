@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboardFingerprint, mergeCopyItems, shouldUploadClipboard } from './sync.js';
+import { clipboardFingerprint, isSyncPaired, mergeCopyItems, shouldUploadClipboard } from './sync.js';
 
 test('mergeCopyItems keeps last-write-wins item by updatedAt', () => {
   const local = [{ id: 'copy-1', title: '本地', updatedAt: '2026-05-22T01:00:00.000Z' }];
@@ -34,6 +34,13 @@ test('mergeCopyItems removes local item when remote is deleted', () => {
   assert.deepEqual(mergeCopyItems(local, remote), []);
 });
 
+test('mergeCopyItems removes remotely deleted items', () => {
+  const local = [{ id: 'copy-1', title: '保留', updatedAt: '2026-05-22T01:00:00.000Z' }];
+  const remote = [{ id: 'copy-1', title: '保留', updatedAt: '2026-05-22T02:00:00.000Z', deletedAt: '2026-05-22T02:00:00.000Z' }];
+
+  assert.deepEqual(mergeCopyItems(local, remote), []);
+});
+
 test('mergeCopyItems treats missing local updatedAt as oldest', () => {
   const local = [{ id: 'copy-1', title: 'local' }];
   const remote = [{ id: 'copy-1', title: 'remote', updatedAt: '2026-05-22T01:00:00.000Z' }];
@@ -46,6 +53,12 @@ test('shouldUploadClipboard uploads image payloads without stable ids', () => {
     shouldUploadClipboard({ kind: 'image' }, 'image:'),
     true,
   );
+});
+
+test('isSyncPaired requires a non-empty device token', () => {
+  assert.equal(isSyncPaired({ deviceToken: ' qt_token ' }), true);
+  assert.equal(isSyncPaired({ deviceToken: ' ' }), false);
+  assert.equal(isSyncPaired({}), false);
 });
 
 test('clipboardFingerprint scopes image identity by source', () => {

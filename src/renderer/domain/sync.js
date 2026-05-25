@@ -12,6 +12,10 @@ export function mergeCopyItems(localItems, remoteItems) {
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 }
 
+export function isSyncPaired(settings) {
+  return Boolean(settings?.deviceToken?.trim());
+}
+
 function timestamp(value) {
   const parsed = Date.parse(value ?? '');
   return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;

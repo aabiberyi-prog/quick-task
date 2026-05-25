@@ -1,6 +1,6 @@
 ﻿use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -90,6 +90,7 @@ struct SyncSettings {
     device_token: Option<String>,
     auto_clipboard_sync: bool,
     last_sync_at: Option<String>,
+    last_change_id: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -128,6 +129,8 @@ struct CopyItem {
     order: i32,
     created_at: String,
     updated_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deleted_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +157,23 @@ impl From<CopyItem> for CopyItemSummary {
             updated_at: item.updated_at,
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteCopyItem {
+    id: String,
+    title: String,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    order: i32,
+    #[serde(default)]
+    created_at: Option<String>,
+    #[serde(default)]
+    updated_at: Option<String>,
+    #[serde(default)]
+    deleted_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -267,6 +287,7 @@ fn default_sync_settings() -> SyncSettings {
         device_token: None,
         auto_clipboard_sync: true,
         last_sync_at: None,
+        last_change_id: None,
     }
 }
 
@@ -340,6 +361,7 @@ fn default_copy_items() -> Vec<CopyItem> {
         order: 0,
         created_at: now.clone(),
         updated_at: now,
+        deleted_at: None,
     }]
 }
 
@@ -444,6 +466,7 @@ fn apply_sync_settings_patch(
         if server_url != settings.server_url {
             settings.device_token = None;
             settings.last_sync_at = None;
+            settings.last_change_id = None;
             server_url_changed = true;
         }
         settings.server_url = server_url;
@@ -464,6 +487,18 @@ fn apply_sync_settings_patch(
     if !server_url_changed {
         if let Some(value) = patch.get("lastSyncAt") {
             settings.last_sync_at = optional_trimmed_string(value, "lastSyncAt")?;
+        }
+
+        if let Some(value) = patch.get("lastChangeId") {
+            settings.last_change_id = if value.is_null() {
+                None
+            } else {
+                Some(
+                    value
+                        .as_i64()
+                        .ok_or_else(|| "lastChangeId must be a number or null".to_string())?,
+                )
+            };
         }
     }
 
@@ -568,6 +603,296 @@ async fn sync_request(
 
     serde_json::from_slice(&bytes)
         .map_err(|error| format!("failed to parse sync response: {}", error))
+}
+
+fn sync_changes_path(last_change_id: Option<i64>) -> String {
+    match last_change_id {
+        Some(id) => format!("/sync/changes?since={}", id),
+        None => "/sync/changes".to_string(),
+    }
+}
+
+fn max_change_id(response: &serde_json::Value) -> Option<i64> {
+    response
+        .get("changes")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| change.get("id").and_then(serde_json::Value::as_i64))
+                .max()
+        })
+}
+
+fn deleted_copy_item_ids(response: &serde_json::Value) -> HashSet<String> {
+    response
+        .get("changes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|change| {
+            change
+                .get("entityType")
+                .or_else(|| change.get("entity_type"))
+                .and_then(serde_json::Value::as_str)
+                == Some("copy_item")
+                && change.get("action").and_then(serde_json::Value::as_str) == Some("delete")
+        })
+        .filter_map(|change| {
+            change
+                .get("entityId")
+                .or_else(|| change.get("entity_id"))
+                .and_then(serde_json::Value::as_str)
+                .map(ToString::to_string)
+        })
+        .collect()
+}
+
+fn parse_remote_copy_items(response: serde_json::Value) -> Result<Vec<RemoteCopyItem>, String> {
+    if response.is_array() {
+        return serde_json::from_value(response)
+            .map_err(|error| format!("failed to parse remote copy items: {}", error));
+    }
+
+    let items = response
+        .get("items")
+        .cloned()
+        .unwrap_or_else(|| serde_json::Value::Array(Vec::new()));
+    serde_json::from_value(items)
+        .map_err(|error| format!("failed to parse remote copy items: {}", error))
+}
+
+fn valid_sync_entity_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty() && !id.contains('/') && !id.contains('?') && !id.contains('#')
+}
+
+fn copy_item_sync_path(id: &str) -> Result<String, String> {
+    if !valid_sync_entity_id(id) {
+        return Err("copy item id is invalid".to_string());
+    }
+    Ok(format!("/copy-items/{}", id))
+}
+
+fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i64> {
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+
+    let year = year - i32::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let month = month as i32;
+    let day = day as i32;
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146097 + doe - 719468) as i64)
+}
+
+fn parse_iso_millis(value: &str) -> Option<i128> {
+    if value.len() < 20 || !value.ends_with('Z') {
+        return None;
+    }
+
+    let year = value.get(0..4)?.parse::<i32>().ok()?;
+    let month = value.get(5..7)?.parse::<u32>().ok()?;
+    let day = value.get(8..10)?.parse::<u32>().ok()?;
+    let hour = value.get(11..13)?.parse::<u32>().ok()?;
+    let minute = value.get(14..16)?.parse::<u32>().ok()?;
+    let second = value.get(17..19)?.parse::<u32>().ok()?;
+    if value.get(4..5)? != "-"
+        || value.get(7..8)? != "-"
+        || value.get(10..11)? != "T"
+        || value.get(13..14)? != ":"
+        || value.get(16..17)? != ":"
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+
+    let millis = if value.get(19..20)? == "." {
+        let fraction = value.get(20..value.len() - 1)?;
+        if fraction.is_empty() || !fraction.chars().all(|ch| ch.is_ascii_digit()) {
+            return None;
+        }
+        let mut millis = fraction.chars().take(3).collect::<String>();
+        while millis.len() < 3 {
+            millis.push('0');
+        }
+        millis.parse::<i128>().ok()?
+    } else if value.get(19..20)? == "Z" {
+        0
+    } else {
+        return None;
+    };
+
+    let days = days_from_civil(year, month, day)? as i128;
+    Some((((days * 24 + hour as i128) * 60 + minute as i128) * 60 + second as i128) * 1000 + millis)
+}
+
+fn timestamp_millis(value: &str) -> Option<i128> {
+    if !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit()) {
+        return value.parse::<i128>().ok();
+    }
+    parse_iso_millis(value)
+}
+
+fn should_push_local_copy_item(local: &CopyItem, remote: &RemoteCopyItem) -> bool {
+    let Some(remote_updated_at) = remote.updated_at.as_deref() else {
+        return true;
+    };
+
+    match (
+        timestamp_millis(&local.updated_at),
+        timestamp_millis(remote_updated_at),
+    ) {
+        (Some(local_time), Some(remote_time)) => local_time > remote_time,
+        _ => local.updated_at.as_str() > remote_updated_at,
+    }
+}
+
+fn remote_to_copy_item(remote: RemoteCopyItem, existing: Option<&CopyItem>) -> CopyItem {
+    CopyItem {
+        id: remote.id,
+        title: remote.title,
+        text: remote.text,
+        images: existing.map(|item| item.images.clone()).unwrap_or_default(),
+        order: remote.order,
+        created_at: remote
+            .created_at
+            .or_else(|| existing.map(|item| item.created_at.clone()))
+            .unwrap_or_else(|| "0".to_string()),
+        updated_at: remote
+            .updated_at
+            .or_else(|| existing.map(|item| item.updated_at.clone()))
+            .unwrap_or_else(|| "0".to_string()),
+        deleted_at: remote.deleted_at,
+    }
+}
+
+fn merge_synced_copy_items(
+    local_items: Vec<CopyItem>,
+    remote_items: Vec<RemoteCopyItem>,
+    deleted_ids: &HashSet<String>,
+) -> Vec<CopyItem> {
+    let mut local_by_id: HashMap<String, CopyItem> = local_items
+        .into_iter()
+        .map(|item| (item.id.clone(), item))
+        .collect();
+    let mut merged = Vec::new();
+
+    for remote in remote_items {
+        let existing = local_by_id.remove(&remote.id);
+        if deleted_ids.contains(&remote.id) || remote.deleted_at.is_some() {
+            continue;
+        }
+        merged.push(remote_to_copy_item(remote, existing.as_ref()));
+    }
+
+    for item in local_by_id.into_values() {
+        if item.deleted_at.is_none() && !deleted_ids.contains(&item.id) {
+            merged.push(item);
+        }
+    }
+
+    merged.sort_by_key(|item| item.order);
+    merged
+}
+
+async fn fetch_remote_copy_items(settings: &SyncSettings) -> Result<Vec<RemoteCopyItem>, String> {
+    let response = sync_request(settings, "GET", "/copy-items", None).await?;
+    parse_remote_copy_items(response)
+}
+
+async fn push_local_copy_items(
+    settings: &SyncSettings,
+    local_items: Vec<CopyItem>,
+    remote_items: &[RemoteCopyItem],
+) -> Result<Vec<CopyItem>, String> {
+    let remote_by_id: HashMap<&str, &RemoteCopyItem> = remote_items
+        .iter()
+        .map(|item| (item.id.as_str(), item))
+        .collect();
+    let mut next_items = local_items;
+
+    for item in &mut next_items {
+        if item.deleted_at.is_some() {
+            if remote_by_id.contains_key(item.id.as_str()) {
+                sync_request(settings, "DELETE", &copy_item_sync_path(&item.id)?, None).await?;
+            }
+            continue;
+        }
+
+        if let Some(remote) = remote_by_id.get(item.id.as_str()) {
+            if should_push_local_copy_item(item, remote) {
+                let response = sync_request(
+                    settings,
+                    "PATCH",
+                    &copy_item_sync_path(&item.id)?,
+                    Some(serde_json::json!({
+                        "title": item.title,
+                        "text": item.text
+                    })),
+                )
+                .await?;
+                let remote_item: RemoteCopyItem = serde_json::from_value(response)
+                    .map_err(|error| format!("failed to parse updated copy item: {}", error))?;
+                *item = remote_to_copy_item(remote_item, Some(item));
+            }
+        } else {
+            // The current sync-service creates ids server-side, so first upload
+            // stores metadata/text only and adopts the returned id locally.
+            let response = sync_request(
+                settings,
+                "POST",
+                "/copy-items",
+                Some(serde_json::json!({
+                    "title": item.title,
+                    "text": item.text,
+                    "order": item.order
+                })),
+            )
+            .await?;
+            let remote_item: RemoteCopyItem = serde_json::from_value(response)
+                .map_err(|error| format!("failed to parse created copy item: {}", error))?;
+            *item = remote_to_copy_item(remote_item, Some(item));
+        }
+    }
+
+    Ok(next_items)
+}
+
+async fn push_copy_item_order(
+    settings: &SyncSettings,
+    local_items: &[CopyItem],
+) -> Result<(), String> {
+    let active_ids: Vec<String> = local_items
+        .iter()
+        .filter(|item| item.deleted_at.is_none())
+        .map(|item| item.id.clone())
+        .collect();
+    if active_ids.is_empty() {
+        return Ok(());
+    }
+
+    let remote_items = fetch_remote_copy_items(settings).await?;
+    let mut local_sorted = active_ids.clone();
+    local_sorted.sort();
+    let mut remote_sorted: Vec<String> = remote_items.into_iter().map(|item| item.id).collect();
+    remote_sorted.sort();
+    if local_sorted == remote_sorted {
+        sync_request(
+            settings,
+            "POST",
+            "/copy-items/reorder",
+            Some(serde_json::json!({ "ids": active_ids })),
+        )
+        .await?;
+    }
+
+    Ok(())
 }
 
 fn image_extension(mime_type: &str) -> Option<&'static str> {
@@ -1230,6 +1555,7 @@ fn reorder_tasks(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> 
 #[tauri::command]
 fn list_copy_items(app: tauri::AppHandle) -> Result<Vec<CopyItemSummary>, String> {
     let mut items = load_copy_items(&app)?;
+    items.retain(|item| item.deleted_at.is_none());
     items.sort_by_key(|item| item.order);
     Ok(items.into_iter().map(CopyItemSummary::from).collect())
 }
@@ -1238,7 +1564,7 @@ fn list_copy_items(app: tauri::AppHandle) -> Result<Vec<CopyItemSummary>, String
 fn get_copy_item(app: tauri::AppHandle, id: String) -> Result<CopyItem, String> {
     load_copy_items(&app)?
         .into_iter()
-        .find(|item| item.id == id)
+        .find(|item| item.id == id && item.deleted_at.is_none())
         .ok_or_else(|| format!("copy item not found: {}", id))
 }
 
@@ -1264,6 +1590,7 @@ fn create_copy_item(app: tauri::AppHandle, input: CopyItemInput) -> Result<CopyI
         order,
         created_at: now.clone(),
         updated_at: now,
+        deleted_at: None,
     };
 
     items.push(item.clone());
@@ -1280,7 +1607,10 @@ fn update_copy_item(
     validate_copy_image_count(input.images.len())?;
 
     let mut items = load_copy_items(&app)?;
-    let Some(index) = items.iter().position(|item| item.id == id) else {
+    let Some(index) = items
+        .iter()
+        .position(|item| item.id == id && item.deleted_at.is_none())
+    else {
         return Err(format!("copy item not found: {}", id));
     };
 
@@ -1310,13 +1640,16 @@ fn update_copy_item(
 #[tauri::command]
 fn delete_copy_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
     let mut items = load_copy_items(&app)?;
-    let original_len = items.len();
-    items.retain(|item| item.id != id);
-
-    if items.len() == original_len {
+    let Some(index) = items
+        .iter()
+        .position(|item| item.id == id && item.deleted_at.is_none())
+    else {
         return Err(format!("copy item not found: {}", id));
-    }
+    };
 
+    let now = timestamp();
+    items[index].updated_at = now.clone();
+    items[index].deleted_at = Some(now);
     remove_copy_item_assets(&app, &id);
     save_copy_items(&app, &items)
 }
@@ -1324,11 +1657,19 @@ fn delete_copy_item(app: tauri::AppHandle, id: String) -> Result<(), String> {
 #[tauri::command]
 fn reorder_copy_items(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), String> {
     let mut items = load_copy_items(&app)?;
-    if ids.len() != items.len() {
+    let active_len = items
+        .iter()
+        .filter(|item| item.deleted_at.is_none())
+        .count();
+    if ids.len() != active_len {
         return Err("reorder ids must contain the exact current copy item set".to_string());
     }
 
-    let item_ids: HashSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    let item_ids: HashSet<&str> = items
+        .iter()
+        .filter(|item| item.deleted_at.is_none())
+        .map(|item| item.id.as_str())
+        .collect();
     let mut seen = HashSet::new();
     for id in &ids {
         if !item_ids.contains(id.as_str()) {
@@ -1340,8 +1681,12 @@ fn reorder_copy_items(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), Str
     }
 
     for (order, id) in ids.iter().enumerate() {
-        if let Some(item) = items.iter_mut().find(|item| item.id == *id) {
+        if let Some(item) = items
+            .iter_mut()
+            .find(|item| item.id == *id && item.deleted_at.is_none())
+        {
             item.order = order as i32;
+            item.updated_at = timestamp();
         }
     }
 
@@ -1410,6 +1755,7 @@ async fn pair_device(
     settings.server_url = server_url;
     settings.device_token = None;
     settings.last_sync_at = None;
+    settings.last_change_id = None;
 
     let response = sync_request(
         &settings,
@@ -1473,7 +1819,34 @@ async fn sync_now(app: tauri::AppHandle) -> Result<(), String> {
     let mut settings = load_sync_settings(&app)?;
     require_paired_sync_settings(&settings)?;
 
-    sync_request(&settings, "GET", "/devices", None).await?;
+    let initial_changes = sync_request(
+        &settings,
+        "GET",
+        &sync_changes_path(settings.last_change_id),
+        None,
+    )
+    .await?;
+    let remote_items = fetch_remote_copy_items(&settings).await?;
+    let local_items = load_copy_items(&app)?;
+    let pushed_items = push_local_copy_items(&settings, local_items, &remote_items).await?;
+    push_copy_item_order(&settings, &pushed_items).await?;
+
+    let changes = sync_request(
+        &settings,
+        "GET",
+        &sync_changes_path(settings.last_change_id),
+        None,
+    )
+    .await?;
+    let remote_items = fetch_remote_copy_items(&settings).await?;
+    let mut deleted_ids = deleted_copy_item_ids(&initial_changes);
+    deleted_ids.extend(deleted_copy_item_ids(&changes));
+    let merged_items = merge_synced_copy_items(pushed_items, remote_items, &deleted_ids);
+    save_copy_items(&app, &merged_items)?;
+
+    settings.last_change_id = max_change_id(&changes)
+        .or_else(|| max_change_id(&initial_changes))
+        .or(settings.last_change_id);
     settings.last_sync_at = Some(timestamp());
     save_sync_settings(&app, &settings)
 }
@@ -1617,6 +1990,7 @@ mod tests {
             order: 0,
             created_at: "now".to_string(),
             updated_at: "now".to_string(),
+            deleted_at: None,
         }
     }
 
@@ -1715,13 +2089,15 @@ mod tests {
         assert_eq!(settings.device_token, None);
         assert!(settings.auto_clipboard_sync);
         assert_eq!(settings.last_sync_at, None);
+        assert_eq!(settings.last_change_id, None);
         assert_eq!(
             serialized,
             serde_json::json!({
                 "serverUrl": "",
                 "deviceToken": null,
                 "autoClipboardSync": true,
-                "lastSyncAt": null
+                "lastSyncAt": null,
+                "lastChangeId": null
             })
         );
     }
@@ -1763,6 +2139,7 @@ mod tests {
             device_token: Some("qt_old".to_string()),
             auto_clipboard_sync: true,
             last_sync_at: Some("123".to_string()),
+            last_change_id: Some(7),
         }
     }
 
@@ -1779,6 +2156,7 @@ mod tests {
         assert_eq!(settings.server_url, "https://new.quicktask.example.com");
         assert_eq!(settings.device_token, None);
         assert_eq!(settings.last_sync_at, None);
+        assert_eq!(settings.last_change_id, None);
     }
 
     #[test]
@@ -1796,6 +2174,7 @@ mod tests {
         assert_eq!(settings.server_url, "https://new.quicktask.example.com");
         assert_eq!(settings.device_token, None);
         assert_eq!(settings.last_sync_at, None);
+        assert_eq!(settings.last_change_id, None);
     }
 
     #[test]
@@ -1810,6 +2189,36 @@ mod tests {
 
         assert_eq!(settings.device_token, Some("qt_old".to_string()));
         assert_eq!(settings.last_sync_at, Some("123".to_string()));
+        assert_eq!(settings.last_change_id, Some(7));
+    }
+
+    #[test]
+    fn sync_changes_path_uses_only_numeric_change_id_cursor() {
+        assert_eq!(sync_changes_path(None), "/sync/changes");
+        assert_eq!(sync_changes_path(Some(42)), "/sync/changes?since=42");
+    }
+
+    #[test]
+    fn max_change_id_reads_numeric_change_ids() {
+        let response = serde_json::json!({
+            "changes": [
+                { "id": 2, "entityType": "copy_item" },
+                { "id": 5, "entityType": "copy_item" }
+            ]
+        });
+
+        assert_eq!(max_change_id(&response), Some(5));
+    }
+
+    #[test]
+    fn merge_synced_copy_items_removes_remote_deletions() {
+        let local = copy_item_for_test();
+        let mut deleted_ids = HashSet::new();
+        deleted_ids.insert(local.id.clone());
+
+        let merged = merge_synced_copy_items(vec![local], Vec::new(), &deleted_ids);
+
+        assert!(merged.is_empty());
     }
 
     #[test]
@@ -1832,6 +2241,7 @@ mod tests {
             device_token: None,
             auto_clipboard_sync: true,
             last_sync_at: None,
+            last_change_id: None,
         };
 
         assert_eq!(
