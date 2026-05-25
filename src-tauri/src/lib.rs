@@ -972,6 +972,14 @@ async fn upload_missing_copy_images(
     let mut known_remote_images = remote_images.to_vec();
     for index in 0..item.images.len() {
         let image = item.images[index].clone();
+        if !should_read_local_copy_image_for_upload(&image, &known_remote_images) {
+            let remote = matching_remote_copy_image_metadata(&image, &known_remote_images)
+                .cloned()
+                .ok_or_else(|| "matched copy image metadata could not be found".to_string())?;
+            adopt_remote_copy_image(app, &item.id, &mut item.images[index], &remote)?;
+            continue;
+        }
+
         let image_path = copy_asset_path(app, &image.relative_path)?;
         let bytes = fs::read(&image_path)
             .map_err(|error| format!("failed to read copy image {}: {}", image.id, error))?;
@@ -1261,6 +1269,29 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|byte| format!("{:02x}", byte)).collect()
 }
 
+fn copy_image_metadata_matches_remote(local: &CopyImage, remote: &RemoteCopyImage) -> bool {
+    remote.id == local.id
+        || (remote.file_name == local.file_name
+            && remote.mime_type.eq_ignore_ascii_case(&local.mime_type)
+            && remote.size_bytes == local.size_bytes)
+}
+
+fn matching_remote_copy_image_metadata<'a>(
+    local: &CopyImage,
+    remote_images: &'a [RemoteCopyImage],
+) -> Option<&'a RemoteCopyImage> {
+    remote_images
+        .iter()
+        .find(|remote| copy_image_metadata_matches_remote(local, remote))
+}
+
+fn should_read_local_copy_image_for_upload(
+    local: &CopyImage,
+    remote_images: &[RemoteCopyImage],
+) -> bool {
+    matching_remote_copy_image_metadata(local, remote_images).is_none()
+}
+
 fn matching_remote_copy_image<'a>(
     local: &CopyImage,
     local_bytes: &[u8],
@@ -1268,15 +1299,12 @@ fn matching_remote_copy_image<'a>(
 ) -> Option<&'a RemoteCopyImage> {
     let local_hash = sha256_hex(local_bytes);
     remote_images.iter().find(|remote| {
-        remote.id == local.id
+        copy_image_metadata_matches_remote(local, remote)
             || remote
                 .sha256
                 .as_deref()
                 .map(|sha256| sha256.eq_ignore_ascii_case(&local_hash))
                 .unwrap_or(false)
-            || (remote.file_name == local.file_name
-                && remote.mime_type.eq_ignore_ascii_case(&local.mime_type)
-                && remote.size_bytes == local.size_bytes)
     })
 }
 
@@ -2681,6 +2709,30 @@ mod tests {
         };
 
         assert!(!should_upload_copy_image(&local, local_bytes, &[remote]));
+    }
+
+    #[test]
+    fn remote_metadata_match_does_not_require_reading_local_copy_image() {
+        let remote = RemoteCopyImage {
+            id: "remote-image-1".to_string(),
+            copy_item_id: "copy-1".to_string(),
+            file_name: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            size_bytes: 4,
+            sha256: Some("hash".to_string()),
+            thumbnail_path: None,
+            created_at: None,
+        };
+        let local = CopyImage {
+            id: "remote-image-1".to_string(),
+            file_name: "photo.png".to_string(),
+            mime_type: "image/png".to_string(),
+            relative_path: "copy-assets/copy-1/remote-image-1.png".to_string(),
+            size_bytes: 4,
+            created_at: "now".to_string(),
+        };
+
+        assert!(!should_read_local_copy_image_for_upload(&local, &[remote]));
     }
 
     #[test]
