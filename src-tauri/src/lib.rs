@@ -387,14 +387,26 @@ fn validate_copy_image_count(count: usize) -> Result<(), String> {
 
 fn validate_sync_server_url(server_url: &str) -> Result<String, String> {
     let server_url = server_url.trim();
-    if server_url.is_empty()
-        || server_url.starts_with("http://")
-        || server_url.starts_with("https://")
-    {
-        Ok(server_url.to_string())
-    } else {
-        Err("serverUrl must be empty or start with http:// or https://".to_string())
+    if server_url.is_empty() {
+        return Ok(String::new());
     }
+
+    let parsed = reqwest::Url::parse(server_url)
+        .map_err(|_| "serverUrl must be empty or a valid http:// or https:// URL".to_string())?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("serverUrl must be empty or start with http:// or https://".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("serverUrl must not include username or password".to_string());
+    }
+    if parsed.query().is_some() {
+        return Err("serverUrl must not include a query string".to_string());
+    }
+    if parsed.fragment().is_some() {
+        return Err("serverUrl must not include a fragment".to_string());
+    }
+
+    Ok(server_url.to_string())
 }
 
 fn optional_trimmed_string(
@@ -426,7 +438,12 @@ fn apply_sync_settings_patch(
         let raw = value
             .as_str()
             .ok_or_else(|| "serverUrl must be a string".to_string())?;
-        settings.server_url = validate_sync_server_url(raw)?;
+        let server_url = validate_sync_server_url(raw)?;
+        if server_url != settings.server_url {
+            settings.device_token = None;
+            settings.last_sync_at = None;
+        }
+        settings.server_url = server_url;
     }
 
     if let Some(value) = patch.get("deviceToken") {
@@ -470,14 +487,17 @@ fn sync_endpoint_url(settings: &SyncSettings, path: &str) -> Result<String, Stri
         return Err("serverUrl is required".to_string());
     }
 
-    let base = server_url.trim_end_matches('/');
-    let path = if path.starts_with('/') {
-        path.to_string()
+    let base_url = if server_url.ends_with('/') {
+        server_url
     } else {
-        format!("/{}", path)
+        format!("{}/", server_url)
     };
+    let base_url = reqwest::Url::parse(&base_url).map_err(|error| error.to_string())?;
+    let endpoint = base_url
+        .join(path.trim_start_matches('/'))
+        .map_err(|error| error.to_string())?;
 
-    Ok(format!("{}{}", base, path))
+    Ok(endpoint.to_string())
 }
 
 fn sync_http_error(status: reqwest::StatusCode) -> String {
@@ -489,6 +509,10 @@ fn sync_http_error(status: reqwest::StatusCode) -> String {
         415 => "sync payload type is unsupported".to_string(),
         _ => format!("sync request failed with HTTP {}", status.as_u16()),
     }
+}
+
+fn should_upload_clipboard_text(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 async fn sync_request(
@@ -1377,6 +1401,8 @@ async fn pair_device(
 
     let mut settings = load_sync_settings(&app)?;
     settings.server_url = server_url;
+    settings.device_token = None;
+    settings.last_sync_at = None;
 
     let response = sync_request(
         &settings,
@@ -1461,7 +1487,7 @@ async fn sync_current_clipboard(app: tauri::AppHandle) -> Result<(), String> {
         }
     };
 
-    if text.is_empty() {
+    if !should_upload_clipboard_text(&text) {
         return Ok(());
     }
 
@@ -1728,6 +1754,78 @@ mod tests {
         );
     }
 
+    fn paired_sync_settings_for_test() -> SyncSettings {
+        SyncSettings {
+            server_url: "https://quicktask.example.com".to_string(),
+            device_token: Some("qt_old".to_string()),
+            auto_clipboard_sync: true,
+            last_sync_at: Some("123".to_string()),
+        }
+    }
+
+    #[test]
+    fn sync_settings_patch_clears_token_when_server_url_changes() {
+        let settings = apply_sync_settings_patch(
+            paired_sync_settings_for_test(),
+            &serde_json::json!({
+                "serverUrl": "https://new.quicktask.example.com"
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(settings.server_url, "https://new.quicktask.example.com");
+        assert_eq!(settings.device_token, None);
+        assert_eq!(settings.last_sync_at, None);
+    }
+
+    #[test]
+    fn sync_settings_patch_keeps_token_when_server_url_is_unchanged() {
+        let settings = apply_sync_settings_patch(
+            paired_sync_settings_for_test(),
+            &serde_json::json!({
+                "serverUrl": " https://quicktask.example.com "
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(settings.device_token, Some("qt_old".to_string()));
+        assert_eq!(settings.last_sync_at, Some("123".to_string()));
+    }
+
+    #[test]
+    fn sync_server_url_rejects_userinfo_query_and_fragment() {
+        for server_url in [
+            "ftp://quicktask.example.com",
+            "https://user@quicktask.example.com",
+            "https://user:pass@quicktask.example.com",
+            "https://quicktask.example.com?x=1",
+            "https://quicktask.example.com#sync",
+        ] {
+            assert!(validate_sync_server_url(server_url).is_err(), "{server_url}");
+        }
+    }
+
+    #[test]
+    fn sync_endpoint_url_joins_valid_trailing_slash_server_url() {
+        let settings = SyncSettings {
+            server_url: "https://quicktask.example.com/".to_string(),
+            device_token: None,
+            auto_clipboard_sync: true,
+            last_sync_at: None,
+        };
+
+        assert_eq!(
+            sync_endpoint_url(&settings, "/devices").unwrap(),
+            "https://quicktask.example.com/devices"
+        );
+    }
+
+    #[test]
+    fn clipboard_text_upload_skips_trim_empty_text() {
+        assert!(!should_upload_clipboard_text(" \r\n\t "));
+        assert!(should_upload_clipboard_text(" text "));
+    }
+
     #[test]
     fn startup_registry_value_data_quotes_exe_path() {
         let path = PathBuf::from(r"D:\Desktop Todo\app.exe");
@@ -1913,4 +2011,3 @@ pub fn run() {
         _ => {}
     });
 }
-
