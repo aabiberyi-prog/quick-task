@@ -1,0 +1,15 @@
+services:
+  quicktask-sync:
+    build: .
+    container_name: quicktask-sync
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      QUICKTASK_DATABASE_PATH: /data/quicktask.sqlite
+      QUICKTASK_IMAGE_ROOT: /data/images
+      QUICKTASK_PUBLIC_BASE_URL: https://quicktask.example.com
+      QUICKTASK_TOKEN_SECRET: change-this-to-a-64-character-random-secret
+      QUICKTASK_PORT: 8080
+    volumes:
+      - ./data:/data
