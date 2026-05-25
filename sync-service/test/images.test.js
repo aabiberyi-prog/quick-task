@@ -1,10 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createTestApp, tinyPngBuffer } from './helpers.js';
 import { cleanupStoredFiles, readStoredFile, writeImageFile } from '../src/storage.js';
+
+async function listFiles(path) {
+  try {
+    return await readdir(path, { recursive: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      return [];
+    }
+    throw error;
+  }
+}
 
 test('image upload rejects files over the configured size limit', async (t) => {
   const { app, pairDevice, authHeaders, close } = await createTestApp({ maxImageBytes: 4 });
@@ -145,4 +156,47 @@ test('stored file cleanup removes written image files', async (t) => {
 
   await cleanupStoredFiles(imageRoot, [storagePath]);
   await assert.rejects(readStoredFile(imageRoot, storagePath), { code: 'ENOENT' });
+});
+
+test('image upload cleans up written files when database insert fails', async (t) => {
+  const { app, pairDevice, authHeaders, close } = await createTestApp();
+  t.after(close);
+  const { token } = await pairDevice('Windows QuickTask', 'windows');
+  const headers = authHeaders(token);
+
+  const itemResponse = await app.inject({
+    method: 'POST',
+    url: '/copy-items',
+    headers,
+    payload: { title: 'Image', text: '', order: 0 },
+  });
+  const itemId = itemResponse.json().id;
+
+  const originalPrepare = app.db.prepare.bind(app.db);
+  app.db.prepare = (sql) => {
+    if (typeof sql === 'string' && sql.includes('INSERT INTO copy_images')) {
+      throw new Error('forced copy_images insert failure');
+    }
+    return originalPrepare(sql);
+  };
+
+  let response;
+  try {
+    response = await app.inject({
+      method: 'POST',
+      url: `/copy-items/${itemId}/images`,
+      headers,
+      payload: {
+        fileName: 'failing.png',
+        mimeType: 'image/png',
+        dataBase64: tinyPngBuffer().toString('base64'),
+      },
+    });
+  } finally {
+    app.db.prepare = originalPrepare;
+  }
+
+  assert.equal(response.statusCode, 500);
+  assert.deepEqual(await listFiles(join(app.config.imageRoot, 'copy-assets', itemId)), []);
+  assert.deepEqual(await listFiles(join(app.config.imageRoot, 'thumbnails')), []);
 });
