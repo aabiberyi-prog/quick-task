@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestApp } from './helpers.js';
 
-test('pairing code can be exchanged once for a device token', async () => {
+test('pairing code can be exchanged once for a device token', async (t) => {
   const { app, authHeaders, close } = await createTestApp();
+  t.after(close);
 
   const codeResponse = await app.inject({
     method: 'POST',
@@ -36,11 +37,11 @@ test('pairing code can be exchanged once for a device token', async () => {
   assert.equal(listResponse.statusCode, 200);
   assert.equal(listResponse.json().devices.length, 1);
 
-  await close();
 });
 
-test('revoked device token is rejected', async () => {
+test('revoked device token is rejected', async (t) => {
   const { app, pairDevice, authHeaders, close } = await createTestApp();
+  t.after(close);
   const { token, deviceId } = await pairDevice('iPhone', 'ios_app');
 
   const revoke = await app.inject({
@@ -57,5 +58,37 @@ test('revoked device token is rejected', async () => {
   });
   assert.equal(denied.statusCode, 401);
 
-  await close();
+});
+
+test('pairing code creation rejects invalid platform', async (t) => {
+  const { app, close } = await createTestApp();
+  t.after(close);
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/pairing-codes',
+    payload: { deviceName: 'Windows QuickTask', platform: 'bad_platform' },
+  });
+
+  assert.equal(response.statusCode, 400);
+});
+
+test('device pairing rejects invalid platform', async (t) => {
+  const { app, close } = await createTestApp();
+  t.after(close);
+
+  const codeResponse = await app.inject({
+    method: 'POST',
+    url: '/pairing-codes',
+    payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
+  });
+  const { code } = codeResponse.json();
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/devices/pair',
+    payload: { code, deviceName: 'iPhone', platform: 'bad_platform' },
+  });
+
+  assert.equal(response.statusCode, 400);
 });

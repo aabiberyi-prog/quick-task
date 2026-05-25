@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 const codeAlphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+const allowedPlatforms = new Set(['windows', 'ios_app', 'ios_keyboard']);
 
 function createPairingCode() {
   let code = '';
@@ -18,6 +19,9 @@ export async function registerPairingRoutes(app) {
     const { deviceName, platform } = request.body ?? {};
     if (!deviceName || !platform) {
       return reply.code(400).send({ error: 'deviceName and platform are required' });
+    }
+    if (!allowedPlatforms.has(platform)) {
+      return reply.code(400).send({ error: 'Invalid platform' });
     }
 
     const expiresAt = expiresAtFromNow();

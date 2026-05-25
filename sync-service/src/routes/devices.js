@@ -2,11 +2,16 @@ import { nanoid } from 'nanoid';
 import { createToken, hashToken } from '../auth.js';
 import { nowIso } from '../db.js';
 
+const allowedPlatforms = new Set(['windows', 'ios_app', 'ios_keyboard']);
+
 export async function registerDeviceRoutes(app) {
   app.post('/devices/pair', async (request, reply) => {
     const { code, deviceName, platform } = request.body ?? {};
     if (!code || !deviceName || !platform) {
       return reply.code(400).send({ error: 'code, deviceName and platform are required' });
+    }
+    if (!allowedPlatforms.has(platform)) {
+      return reply.code(400).send({ error: 'Invalid platform' });
     }
 
     const pairingCode = app.db.prepare('SELECT code, expires_at, used_at FROM pairing_codes WHERE code = ?').get(code);
