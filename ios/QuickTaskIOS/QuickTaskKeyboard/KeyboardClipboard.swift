@@ -60,7 +60,7 @@ final class KeyboardClipboard {
                 return KeyboardClipboardResult(didCopy: false, message: "图片复制失败，请确认完全访问已开启")
             }
             return KeyboardClipboardResult(didCopy: true, message: "已复制首张图片，请手动粘贴发送")
-        } catch ImageCacheError.fileMissing {
+        } catch ImageCacheError.fileMissing(_) {
             return KeyboardClipboardResult(didCopy: false, message: "图片缓存不存在，请先在主 App 同步")
         } catch {
             return KeyboardClipboardResult(didCopy: false, message: "图片缓存不可用")

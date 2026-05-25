@@ -54,6 +54,19 @@ final class KeyboardClipboardTests: XCTestCase {
         XCTAssertEqual(result.message, "图片复制失败，请确认完全访问已开启")
     }
 
+    func testCopyImageSucceedsWhenFullAccessAndWriterSucceeds() {
+        let clipboard = KeyboardClipboard(
+            imageURLResolver: { _ in URL(fileURLWithPath: "/tmp/image.png") },
+            imageLoader: { _ in UIImage() },
+            pasteboardWriter: FakePasteboardWriter(writeSucceeds: true)
+        )
+
+        let result = clipboard.copyFirstImage(from: itemWithImage(), hasFullAccess: true)
+
+        XCTAssertTrue(result.didCopy)
+        XCTAssertEqual(result.message, "已复制首张图片，请手动粘贴发送")
+    }
+
     private func itemWithImage() -> CopyItem {
         CopyItem(
             id: "copy-1",
