@@ -386,7 +386,13 @@ body {
 }
 
 .sync-settings .ant-list-item {
+  gap: 8px;
   padding: 6px 0;
+}
+
+.sync-settings .ant-list-item-action {
+  flex: 0 0 auto;
+  margin-inline-start: 8px;
 }
 
 .sync-pairing {
@@ -405,8 +411,17 @@ body {
   margin-bottom: 0;
 }
 
+.sync-device-meta {
+  min-width: 0;
+}
+
 .sync-devices .ant-list-item-meta-title .ant-typography {
   color: rgba(20, 28, 42, 0.92);
+}
+
+.sync-device-name,
+.sync-device-description {
+  max-width: 100%;
 }
 
 .sync-devices .ant-list-item-meta-description,

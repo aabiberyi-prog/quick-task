@@ -141,8 +141,6 @@ function App() {
         loadedTasks,
         loadedHistory,
         loadedCopyItems,
-        loadedSyncSettings,
-        loadedSyncDevices,
       ] = await Promise.all([
         settingsApi.get().catch((error) => {
           console.error('Failed to load settings', error);
@@ -164,16 +162,6 @@ function App() {
           message.error('加载复制内容失败');
           return [];
         }),
-        syncApi.getSettings().catch((error) => {
-          console.error('Failed to load sync settings', error);
-          message.error('加载同步设置失败，已使用默认值');
-          return defaultSyncSettings;
-        }),
-        syncApi.listDevices().catch((error) => {
-          console.error('Failed to load sync devices', error);
-          message.error('加载同步设备失败');
-          return [];
-        }),
       ]);
 
       try {
@@ -181,8 +169,6 @@ function App() {
         setTodos(sortTasks(loadedTasks));
         setHistory(sortHistory(loadedHistory));
         setCopyItems(sortCopyItems(loadedCopyItems));
-        setSyncSettings({ ...defaultSyncSettings, ...loadedSyncSettings });
-        setSyncDevices(loadedSyncDevices);
       } finally {
         setLoading(false);
         await getCurrentWindow().show();

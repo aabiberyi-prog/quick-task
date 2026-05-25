@@ -18,8 +18,21 @@ function DeviceList({ devices = [], onUnbind }) {
           ]}
         >
           <List.Item.Meta
-            title={<Text>{device.name}</Text>}
-            description={`${device.platform} · ${device.lastSeenAt || '未同步'}`}
+            className="sync-device-meta"
+            title={
+              <Text className="sync-device-name" ellipsis={{ tooltip: device.name }}>
+                {device.name}
+              </Text>
+            }
+            description={
+              <Text
+                type="secondary"
+                className="sync-device-description"
+                ellipsis={{ tooltip: `${device.platform} · ${device.lastSeenAt || '未同步'}` }}
+              >
+                {device.platform} · {device.lastSeenAt || '未同步'}
+              </Text>
+            }
           />
         </List.Item>
       )}

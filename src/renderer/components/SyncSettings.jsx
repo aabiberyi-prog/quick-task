@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Flex, Input, Space, Switch, Typography } from 'antd';
 import DeviceList from './DeviceList';
 import SyncStatus from './SyncStatus';
@@ -18,18 +18,68 @@ function SyncSettings({
   const [serverUrl, setServerUrl] = useState(settings?.serverUrl || '');
   const [code, setCode] = useState('');
   const [deviceName, setDeviceName] = useState('');
+  const [pairLoading, setPairLoading] = useState(false);
+  const [syncNowLoading, setSyncNowLoading] = useState(false);
+  const [syncClipboardLoading, setSyncClipboardLoading] = useState(false);
+  const savingServerUrl = useRef('');
+  const submittedServerUrl = useRef(settings?.serverUrl || '');
   const autoClipboardSync = settings?.autoClipboardSync ?? true;
 
   useEffect(() => {
     setServerUrl(settings?.serverUrl || '');
+    submittedServerUrl.current = settings?.serverUrl || '';
   }, [settings?.serverUrl]);
 
-  const patchServerUrl = () => {
-    onPatchSettings({ serverUrl });
+  const patchServerUrl = async () => {
+    const savedServerUrl = settings?.serverUrl || '';
+    if (
+      serverUrl === savedServerUrl ||
+      serverUrl === savingServerUrl.current ||
+      serverUrl === submittedServerUrl.current
+    ) {
+      return;
+    }
+
+    savingServerUrl.current = serverUrl;
+    submittedServerUrl.current = serverUrl;
+    try {
+      await onPatchSettings({ serverUrl });
+    } finally {
+      savingServerUrl.current = '';
+    }
   };
 
-  const handlePair = () => {
-    onPair({ serverUrl, code, deviceName });
+  const handlePair = async () => {
+    if (pairLoading) return;
+
+    setPairLoading(true);
+    try {
+      await onPair({ serverUrl, code, deviceName });
+    } finally {
+      setPairLoading(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (syncNowLoading) return;
+
+    setSyncNowLoading(true);
+    try {
+      await onSyncNow();
+    } finally {
+      setSyncNowLoading(false);
+    }
+  };
+
+  const handleSyncClipboard = async () => {
+    if (syncClipboardLoading) return;
+
+    setSyncClipboardLoading(true);
+    try {
+      await onSyncClipboard();
+    } finally {
+      setSyncClipboardLoading(false);
+    }
   };
 
   return (
@@ -67,15 +117,15 @@ function SyncSettings({
           placeholder="设备名"
           onChange={(event) => setDeviceName(event.target.value)}
         />
-        <Button size="small" type="primary" onClick={handlePair}>
+        <Button size="small" type="primary" loading={pairLoading} onClick={handlePair}>
           配对
         </Button>
       </Flex>
       <Space.Compact block className="sync-actions">
-        <Button size="small" onClick={onSyncNow}>
+        <Button size="small" loading={syncNowLoading} onClick={handleSyncNow}>
           立即同步
         </Button>
-        <Button size="small" onClick={onSyncClipboard}>
+        <Button size="small" loading={syncClipboardLoading} onClick={handleSyncClipboard}>
           当前剪贴板
         </Button>
       </Space.Compact>
