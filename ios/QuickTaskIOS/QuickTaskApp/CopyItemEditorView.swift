@@ -19,6 +19,7 @@ struct CopyItemEditorView: View {
     @State private var selectedPhotos: [PhotosPickerItem] = []
     @State private var pendingImages: [PendingImage] = []
     @State private var errorText: String?
+    @State private var successText: String?
     @State private var isSaving = false
 
     init(item: CopyItem?, onSaved: @escaping () -> Void) {
@@ -67,6 +68,13 @@ struct CopyItemEditorView: View {
                 }
             }
 
+            if let successText {
+                Section {
+                    Text(successText)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section {
                 Button {
                     Task { await save() }
@@ -108,6 +116,7 @@ struct CopyItemEditorView: View {
     private func loadImages(from photos: [PhotosPickerItem]) async {
         pendingImages.removeAll()
         errorText = nil
+        successText = nil
 
         for (index, photo) in photos.enumerated() {
             guard imageCount < Limits.maxImageCount else {
@@ -154,6 +163,7 @@ struct CopyItemEditorView: View {
 
         isSaving = true
         errorText = nil
+        successText = nil
 
         do {
             let client = try settings.apiClient()
@@ -164,17 +174,27 @@ struct CopyItemEditorView: View {
                 savedItem = try await client.createCopyItem(title: trimmedTitle, text: text, order: 0)
             }
 
+            var failedImageCount = 0
             for image in pendingImages {
-                _ = try await client.uploadImage(
-                    copyItemId: savedItem.id,
-                    fileName: image.fileName,
-                    mimeType: image.mimeType,
-                    data: image.data
-                )
+                do {
+                    _ = try await client.uploadImage(
+                        copyItemId: savedItem.id,
+                        fileName: image.fileName,
+                        mimeType: image.mimeType,
+                        data: image.data
+                    )
+                } catch {
+                    failedImageCount += 1
+                }
             }
 
             onSaved()
-            dismiss()
+            if failedImageCount == 0 {
+                dismiss()
+            } else {
+                pendingImages.removeAll()
+                successText = "内容已保存，\(failedImageCount) 张图片上传失败。"
+            }
         } catch {
             errorText = "保存失败：\(error.localizedDescription)"
         }

@@ -23,11 +23,27 @@ function toCopyItem(row) {
     title: row.title,
     text: row.text,
     order: row.order_value,
-    images: [],
+    images: row.images ?? [],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
     lastUsedAt: row.last_used_at,
+  };
+}
+
+function toImage(row) {
+  return {
+    id: row.id,
+    copyItemId: row.copy_item_id,
+    fileName: row.file_name,
+    mimeType: row.mime_type,
+    sizeBytes: row.size_bytes,
+    width: row.width,
+    height: row.height,
+    sha256: row.sha256,
+    storagePath: row.storage_path,
+    thumbnailPath: row.thumbnail_path,
+    createdAt: row.created_at,
   };
 }
 
@@ -65,6 +81,32 @@ function getActiveItem(app, id) {
   `).get(id);
 }
 
+function attachImages(app, items) {
+  if (!items.length) {
+    return [];
+  }
+
+  const placeholders = items.map(() => '?').join(', ');
+  const imageRows = app.db.prepare(`
+    SELECT id, copy_item_id, file_name, mime_type, size_bytes, width, height, sha256, storage_path, thumbnail_path, created_at
+    FROM copy_images
+    WHERE copy_item_id IN (${placeholders})
+    ORDER BY created_at ASC
+  `).all(...items.map((item) => item.id));
+
+  const imagesByItemId = new Map();
+  for (const row of imageRows) {
+    const images = imagesByItemId.get(row.copy_item_id) ?? [];
+    images.push(toImage(row));
+    imagesByItemId.set(row.copy_item_id, images);
+  }
+
+  return items.map((item) => ({
+    ...item,
+    images: imagesByItemId.get(item.id) ?? [],
+  }));
+}
+
 export async function registerCopyItemRoutes(app) {
   app.get('/copy-items', { preHandler: app.authenticate }, async () => {
     const items = app.db.prepare(`
@@ -74,7 +116,7 @@ export async function registerCopyItemRoutes(app) {
       ORDER BY order_value ASC, created_at ASC
     `).all();
 
-    return { items: items.map(toCopyItem), nextCursor: null };
+    return { items: attachImages(app, items).map(toCopyItem), nextCursor: null };
   });
 
   app.get('/copy-items/search', { preHandler: app.authenticate }, async (request) => {
@@ -88,7 +130,7 @@ export async function registerCopyItemRoutes(app) {
       LIMIT 50
     `).all(pattern, pattern);
 
-    return { items: items.map(toCopyItem), nextCursor: null };
+    return { items: attachImages(app, items).map(toCopyItem), nextCursor: null };
   });
 
   app.post('/copy-items', { preHandler: app.authenticate }, async (request, reply) => {
@@ -110,7 +152,7 @@ export async function registerCopyItemRoutes(app) {
       insertChange(app, id, 'create', createdAt);
     })();
 
-    return reply.code(201).send(toCopyItem(getActiveItem(app, id)));
+    return reply.code(201).send(toCopyItem(attachImages(app, [getActiveItem(app, id)])[0]));
   });
 
   app.patch('/copy-items/:id', { preHandler: app.authenticate }, async (request, reply) => {
@@ -140,7 +182,7 @@ export async function registerCopyItemRoutes(app) {
       insertChange(app, request.params.id, 'update', updatedAt);
     })();
 
-    return toCopyItem(getActiveItem(app, request.params.id));
+    return toCopyItem(attachImages(app, [getActiveItem(app, request.params.id)])[0]);
   });
 
   app.delete('/copy-items/:id', { preHandler: app.authenticate }, async (request, reply) => {

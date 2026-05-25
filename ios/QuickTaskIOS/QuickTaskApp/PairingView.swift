@@ -65,12 +65,16 @@ struct PairingView: View {
         let trimmedCode = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard let url = URL(string: trimmedURL), ["http", "https"].contains(url.scheme), url.host != nil else {
+        guard let url = SyncServerURLValidator.url(from: trimmedURL) else {
             errorText = "请输入有效的服务器 URL"
             return
         }
         guard !trimmedCode.isEmpty else {
             errorText = "请输入配对码"
+            return
+        }
+        guard !trimmedName.isEmpty else {
+            errorText = "请输入设备名称"
             return
         }
 
@@ -79,8 +83,8 @@ struct PairingView: View {
 
         do {
             let client = APIClient(baseURL: url, token: nil)
-            let token = try await client.pair(code: trimmedCode, deviceName: trimmedName, platform: "ios_app")
-            settings.savePairing(serverURL: trimmedURL, token: token, deviceName: trimmedName)
+            let result = try await client.pair(code: trimmedCode, deviceName: trimmedName, platform: "ios_app")
+            settings.savePairing(serverURL: url.absoluteString, pairResult: result, deviceName: trimmedName)
             dismiss()
         } catch {
             errorText = "配对失败：\(error.localizedDescription)"

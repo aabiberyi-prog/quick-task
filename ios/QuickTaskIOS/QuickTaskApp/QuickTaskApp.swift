@@ -24,6 +24,7 @@ final class AppSettings: ObservableObject {
     private enum Keys {
         static let serverURL = "syncServerURL"
         static let token = "syncToken"
+        static let currentDeviceID = "syncCurrentDeviceID"
         static let deviceName = "syncDeviceName"
         static let lastSyncAt = "syncLastSyncAt"
     }
@@ -36,6 +37,10 @@ final class AppSettings: ObservableObject {
 
     @Published var token: String {
         didSet { defaults.set(token, forKey: Keys.token) }
+    }
+
+    @Published var currentDeviceID: String {
+        didSet { defaults.set(currentDeviceID, forKey: Keys.currentDeviceID) }
     }
 
     @Published var deviceName: String {
@@ -56,13 +61,15 @@ final class AppSettings: ObservableObject {
         self.defaults = defaults
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? ""
         self.token = defaults.string(forKey: Keys.token) ?? ""
+        self.currentDeviceID = defaults.string(forKey: Keys.currentDeviceID) ?? ""
         self.deviceName = defaults.string(forKey: Keys.deviceName) ?? ""
         self.lastSyncAt = defaults.string(forKey: Keys.lastSyncAt) ?? ""
     }
 
-    func savePairing(serverURL: String, token: String, deviceName: String) {
+    func savePairing(serverURL: String, pairResult: PairResult, deviceName: String) {
         self.serverURL = serverURL
-        self.token = token
+        self.token = pairResult.token
+        self.currentDeviceID = pairResult.deviceId
         self.deviceName = deviceName
         self.lastSyncError = nil
     }
@@ -70,6 +77,7 @@ final class AppSettings: ObservableObject {
     func clearPairing() {
         serverURL = ""
         token = ""
+        currentDeviceID = ""
         deviceName = ""
         lastSyncAt = ""
         lastSyncError = nil
@@ -85,10 +93,28 @@ final class AppSettings: ObservableObject {
     }
 
     func apiClient() throws -> APIClient {
-        guard let url = URL(string: serverURL), ["http", "https"].contains(url.scheme), url.host != nil else {
+        guard let url = SyncServerURLValidator.url(from: serverURL) else {
             throw AppSettingsError.invalidServerURL
         }
         return APIClient(baseURL: url, token: token)
+    }
+}
+
+enum SyncServerURLValidator {
+    static func url(from value: String) -> URL? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let components = URLComponents(string: trimmed),
+              ["http", "https"].contains(components.scheme),
+              components.host?.isEmpty == false,
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
+              let url = components.url else {
+            return nil
+        }
+
+        return url
     }
 }
 

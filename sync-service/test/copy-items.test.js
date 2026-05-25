@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTestApp } from './helpers.js';
+import { createTestApp, tinyPngBuffer } from './helpers.js';
 
 test('copy items can be created, searched, updated, reordered, and soft deleted', async (t) => {
   const { app, pairDevice, authHeaders, close } = await createTestApp();
@@ -76,6 +76,44 @@ test('last write wins by server accepted updatedAt', async (t) => {
 
   assert.notEqual(first.json().updatedAt, second.json().updatedAt);
   assert.equal(second.json().title, '价格 B');
+});
+
+test('copy item list and search responses include image metadata', async (t) => {
+  const { app, pairDevice, authHeaders, close } = await createTestApp();
+  t.after(close);
+  const { token } = await pairDevice('iPhone', 'ios_app');
+  const headers = authHeaders(token);
+  const bytes = tinyPngBuffer();
+
+  const created = await app.inject({
+    method: 'POST',
+    url: '/copy-items',
+    headers,
+    payload: { title: 'Image reply', text: 'Send product photo', order: 0 },
+  });
+  assert.equal(created.statusCode, 201);
+
+  const upload = await app.inject({
+    method: 'POST',
+    url: `/copy-items/${created.json().id}/images`,
+    headers,
+    payload: {
+      fileName: 'one.png',
+      mimeType: 'image/png',
+      dataBase64: bytes.toString('base64'),
+    },
+  });
+  assert.equal(upload.statusCode, 201);
+
+  const list = await app.inject({ method: 'GET', url: '/copy-items', headers });
+  assert.equal(list.statusCode, 200);
+  assert.equal(list.json().items[0].images.length, 1);
+  assert.equal(list.json().items[0].images[0].id, upload.json().id);
+
+  const search = await app.inject({ method: 'GET', url: '/copy-items/search?q=product', headers });
+  assert.equal(search.statusCode, 200);
+  assert.equal(search.json().items[0].images.length, 1);
+  assert.equal(search.json().items[0].images[0].id, upload.json().id);
 });
 
 test('copy items reorder rejects missing duplicate and extra ids', async (t) => {

@@ -106,6 +106,13 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(try client.decodePairToken(from: data), "qt_token")
     }
 
+    func testPairResponseParsesDeviceIDAndToken() throws {
+        let data = #"{"deviceId":"device-1","token":"qt_token"}"#.data(using: .utf8)!
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: nil)
+
+        XCTAssertEqual(try client.decodePairResult(from: data), PairResult(deviceId: "device-1", token: "qt_token"))
+    }
+
     func testHTTPErrorThrowsStatusAndBody() async throws {
         let session = makeMockSession { request in
             let response = HTTPURLResponse(

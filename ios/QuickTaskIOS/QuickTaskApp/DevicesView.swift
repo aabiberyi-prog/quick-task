@@ -99,6 +99,10 @@ struct DevicesView: View {
         do {
             try await settings.apiClient().unbindDevice(id: device.id)
             devices.removeAll { $0.id == device.id }
+            if device.id == settings.currentDeviceID {
+                settings.clearPairing()
+                errorText = "当前设备已解绑，请重新配对。"
+            }
         } catch {
             settings.markSyncFailure(error)
             errorText = "解绑失败：\(error.localizedDescription)"

@@ -100,7 +100,9 @@ struct CopyItemsView: View {
                 loadedItems = query.isEmpty
                     ? try await client.listCopyItems()
                     : try await client.searchCopyItems(query: query)
-                try store.saveCopyItems(loadedItems)
+                if CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: query) {
+                    try store.saveCopyItems(loadedItems)
+                }
                 settings.markSyncSuccess()
                 errorText = nil
             } else {
@@ -117,6 +119,12 @@ struct CopyItemsView: View {
                 errorText = "无法加载内容：\(error.localizedDescription)"
             }
         }
+    }
+}
+
+enum CopyItemsCachePolicy {
+    static func shouldWriteSharedCache(searchQuery: String) -> Bool {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }
 

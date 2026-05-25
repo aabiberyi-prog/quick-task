@@ -110,3 +110,55 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(ImageCache.fileExtension(for: image), "webp")
     }
 }
+
+final class HostAppSyncFlowTests: XCTestCase {
+    private var suiteNames: [String] = []
+
+    override func tearDown() {
+        for suiteName in suiteNames {
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        }
+        suiteNames.removeAll()
+        super.tearDown()
+    }
+
+    func testSearchResultsDoNotWriteSharedCache() {
+        XCTAssertTrue(CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: ""))
+        XCTAssertTrue(CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: "   "))
+        XCTAssertFalse(CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: "refund"))
+    }
+
+    func testSyncServerURLRejectsNonBaseURLs() {
+        XCTAssertNotNil(SyncServerURLValidator.url(from: "https://quicktask.example.com/api"))
+        XCTAssertNil(SyncServerURLValidator.url(from: "ftp://quicktask.example.com"))
+        XCTAssertNil(SyncServerURLValidator.url(from: "https://user:pass@quicktask.example.com"))
+        XCTAssertNil(SyncServerURLValidator.url(from: "https://quicktask.example.com?token=1"))
+        XCTAssertNil(SyncServerURLValidator.url(from: "https://quicktask.example.com#pair"))
+    }
+
+    @MainActor
+    func testAppSettingsStoresAndClearsCurrentDeviceID() {
+        let settings = AppSettings(defaults: UserDefaults(suiteName: uniqueSuiteName())!)
+
+        settings.savePairing(
+            serverURL: "https://quicktask.example.com",
+            pairResult: PairResult(deviceId: "device-1", token: "qt_token"),
+            deviceName: "iPhone"
+        )
+
+        XCTAssertEqual(settings.currentDeviceID, "device-1")
+        XCTAssertEqual(settings.token, "qt_token")
+
+        settings.clearPairing()
+
+        XCTAssertEqual(settings.currentDeviceID, "")
+        XCTAssertEqual(settings.token, "")
+        XCTAssertFalse(settings.isPaired)
+    }
+
+    private func uniqueSuiteName() -> String {
+        let suiteName = "group.com.local.quicktask.host.tests.\(UUID().uuidString)"
+        suiteNames.append(suiteName)
+        return suiteName
+    }
+}

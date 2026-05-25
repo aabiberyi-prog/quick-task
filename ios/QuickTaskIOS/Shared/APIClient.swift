@@ -48,9 +48,13 @@ final class APIClient {
         self.decoder.keyDecodingStrategy = .convertFromSnakeCase
     }
 
-    func pair(code: String, deviceName: String, platform: String) async throws -> String {
+    func pair(code: String, deviceName: String, platform: String) async throws -> PairResult {
         let data = try await performDataRequest(.pair(code: code, deviceName: deviceName, platform: platform))
-        return try decodePairToken(from: data)
+        return try decodePairResult(from: data)
+    }
+
+    func pairToken(code: String, deviceName: String, platform: String) async throws -> String {
+        try await pair(code: code, deviceName: deviceName, platform: platform).token
     }
 
     func listCopyItems() async throws -> [CopyItem] {
@@ -129,11 +133,15 @@ final class APIClient {
     }
 
     func decodePairToken(from data: Data) throws -> String {
+        try decodePairResult(from: data).token
+    }
+
+    func decodePairResult(from data: Data) throws -> PairResult {
         let response = try decoder.decode(PairResponse.self, from: data)
         guard !response.token.isEmpty else {
             throw APIClientError.missingToken
         }
-        return response.token
+        return PairResult(deviceId: response.deviceId, token: response.token)
     }
 
     private func performDataRequest(_ endpoint: APIEndpoint) async throws -> Data {
@@ -187,6 +195,11 @@ final class APIClient {
             return "DELETE"
         }
     }
+}
+
+struct PairResult: Equatable {
+    let deviceId: String
+    let token: String
 }
 
 private struct PairRequest: Encodable {
