@@ -5,8 +5,9 @@ pairing them with the sync service, and validating the target apps.
 
 ## Requirements
 
-- An Apple Developer Program membership is required for TestFlight
-  distribution and for installing signed builds on physical devices.
+- TestFlight and long-term stable physical-device distribution require an Apple
+  Developer Program membership. Development installs require a usable signing
+  configuration for the app and keyboard extension.
 - A reachable QuickTask sync service with a public HTTPS base URL. For iOS,
   prefer a Cloudflare Tunnel or another trusted HTTPS endpoint instead of a
   plain HTTP LAN address.
@@ -66,10 +67,20 @@ one expires or was already used.
 
 ## Offline behavior
 
-The iOS host app stores copy items and latest clipboard metadata in the shared
-App Group cache after sync. The keyboard reads from that cache, so previously
-synced text items remain available when the phone is offline or the sync
-service is temporarily unreachable.
+The iOS host app stores synced copy items in the shared App Group cache. The
+keyboard reads from that cache, so previously synced text items remain
+available when the phone is offline or the sync service is temporarily
+unreachable.
+
+The intended release cache policy is recent 200 text items plus recently used
+images. Current code includes a `Shared/ImageCache` helper for recent 200 text
+items, but the host app currently saves the full synced list for the keyboard.
+Before release, verify the recent 200 strategy on macOS and a real iPhone, or
+update this guide if the implementation remains full-list caching.
+
+`AppGroupStore` supports a `latestClipboard` field, but the current iOS sync
+flow is not wired to `/clipboard/latest`. Do not treat latest clipboard sync as
+available on iOS until that integration is implemented and verified.
 
 Offline edits or new server content are not visible to the keyboard until the
 iOS app can reach the sync service and refresh the cache. Cached images are
@@ -92,8 +103,21 @@ paste/send in the target app surfaces listed below.
 
 | App | Text insert | Image copied to clipboard | Manual paste/send | Notes |
 | --- | --- | --- | --- | --- |
-| WeChat | Required | Required | Required | Chat input first |
-| 1688 Merchant | Required | Required | Required | Chat and upload form |
-| Pinduoduo Merchant | Required | Required | Required | Chat and upload form |
-| Douyin Shop | Required | Required | Required | Chat and upload form |
+| 微信 (WeChat) | Required | Required | Required | Chat input first |
+| 1688 商家版 (1688 Merchant) | Required | Required | Required | Chat and upload form |
+| 拼多多商家版 (Pinduoduo Merchant) | Required | Required | Required | Chat and upload form |
+| 抖店 (Douyin Shop) | Required | Required | Required | Chat and upload form |
 
+## Final verification status
+
+Last checked on 2026-05-25 in Windows PowerShell:
+
+| Check | Result |
+| --- | --- |
+| `npm test` | Passed |
+| `cd sync-service; npm test` | Passed |
+| `cd src-tauri; cargo test` | Passed |
+| `git diff --check` | Passed; Git printed CRLF working-copy warnings only |
+| Docker Compose build/up and `curl http://localhost:8080/health` | Not verified; `where.exe docker` did not find Docker |
+| Xcode iOS simulator tests | Not verified; `where.exe xcodebuild` did not find Xcode |
+| Real-device keyboard, TestFlight, and target-app matrix | Not verified in this Windows environment |

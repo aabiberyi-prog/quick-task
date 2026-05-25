@@ -39,9 +39,19 @@ image, the user must manually paste and send/upload it in the target app.
 
 ## Offline cache
 
-The iOS app writes synced copy items and latest clipboard metadata into the
-shared App Group cache. The keyboard reads that cache, so previously synced text
-items remain available while offline.
+The iOS app writes synced copy items into the shared App Group cache. The
+keyboard reads that cache, so previously synced text items remain available
+while offline.
+
+The intended release cache policy is recent 200 text items plus recently used
+images. Current code includes a `Shared/ImageCache` helper for recent 200 text
+items, but the host app currently saves the full synced list for the keyboard.
+Verify the recent 200 strategy on macOS and a real iPhone before release, or
+document full-list caching as the shipped behavior.
+
+`AppGroupStore` supports a `latestClipboard` field, but the current iOS sync
+flow is not wired to `/clipboard/latest`. Do not assume latest clipboard data is
+synced to iOS until that route is connected and verified.
 
 The cache is not a conflict-free offline editing system. New server changes,
 revocations, or image updates are visible on iOS only after the app reaches the
