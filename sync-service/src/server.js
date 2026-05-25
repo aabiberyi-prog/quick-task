@@ -1,6 +1,7 @@
 import Fastify from 'fastify';
 import { authenticate } from './auth.js';
 import { openDatabase, migrate } from './db.js';
+import { registerCopyItemRoutes } from './routes/copy-items.js';
 import { registerDeviceRoutes } from './routes/devices.js';
 import { registerPairingRoutes } from './routes/pairing.js';
 
@@ -16,6 +17,7 @@ export async function buildServer(config) {
   app.get('/health', async () => ({ ok: true }));
   await registerPairingRoutes(app);
   await registerDeviceRoutes(app);
+  await registerCopyItemRoutes(app);
 
   app.addHook('onClose', async () => {
     db.close();
