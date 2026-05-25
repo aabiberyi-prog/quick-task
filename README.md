@@ -70,6 +70,19 @@ Get the latest version from [Releases](https://github.com/janethedev/desktop-tod
 | ⚡ Startup Time | < 1s | 2-5s |
 | 🔒 Security | Rust memory safety | JavaScript runtime |
 
+## QuickTask Sync
+
+QuickTask sync adds a NAS-hosted service plus iOS app and keyboard extension for
+shared copy items and clipboard handoff.
+
+- Sync service API and local run notes: [docs/sync-api.md](./docs/sync-api.md)
+  and [sync-service/README.md](./sync-service/README.md)
+- NAS and Cloudflare Tunnel deployment: [docs/nas-deploy.md](./docs/nas-deploy.md)
+- iOS installation, keyboard setup, and release test matrix:
+  [docs/ios-setup.md](./docs/ios-setup.md)
+- Privacy model and current limits:
+  [docs/privacy-and-limits.md](./docs/privacy-and-limits.md)
+
 ## 💻 Development
 
 ### Prerequisites

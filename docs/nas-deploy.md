@@ -8,6 +8,8 @@ always-on host.
 - Docker with Compose support.
 - A writable `sync-service/data` directory for the SQLite database and images.
 - A public HTTPS hostname if iOS devices need to sync outside the LAN.
+- For iOS keyboard use, the public hostname must be the same HTTPS base URL
+  configured in `QUICKTASK_PUBLIC_BASE_URL` and entered in the iOS app.
 
 ## Configure
 
@@ -16,6 +18,10 @@ Edit `sync-service/compose.yaml` before starting:
 - Set `QUICKTASK_PUBLIC_BASE_URL` to the public HTTPS URL clients will use.
 - Replace `QUICKTASK_TOKEN_SECRET` with a 64-character random secret.
 - Keep `./data:/data` or replace it with a NAS volume path that is backed up.
+
+On Synology Container Manager, map `/data` to a persistent shared folder, for
+example `/volume1/docker/quicktask-sync/data:/data`. Do not leave the database
+or images inside an ephemeral container layer.
 
 ## Start
 
@@ -38,6 +44,13 @@ Expected response:
 {"ok":true}
 ```
 
+Run this check on the NAS before pairing iOS devices. If you use Cloudflare
+Tunnel, also check the public URL:
+
+```powershell
+curl https://<quicktask-public-host>/health
+```
+
 ## Cloudflare Tunnel
 
 If Cloudflare Tunnel runs in the same Docker network as the service, map the
@@ -55,6 +68,22 @@ http://<nas-lan-ip>:8080
 ```
 
 Use the same public hostname in `QUICKTASK_PUBLIC_BASE_URL`.
+
+The iOS app and keyboard require this public HTTPS base URL for normal mobile
+use. Pairing may work on a LAN HTTP URL during development, but it is not the
+recommended release setup.
+
+## Pairing readiness
+
+Before installing or testing the iOS app:
+
+- Confirm `curl https://<quicktask-public-host>/health` returns `{"ok":true}`.
+- Confirm the Compose volume maps `/data` to a persistent NAS directory.
+- Create a fresh pairing code from an already trusted QuickTask device.
+- Enter the exact HTTPS base URL and the pairing code in the iOS app.
+
+Pairing codes expire and can be used once. Generate a new code for each iPhone
+or failed/expired pairing attempt.
 
 ## Stop and update
 

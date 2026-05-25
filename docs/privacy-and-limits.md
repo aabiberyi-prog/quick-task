@@ -20,11 +20,33 @@ private deployment model if the synced content is sensitive.
 iOS keyboard full access is required for network sync. Without full access, the
 keyboard extension cannot reach the sync service.
 
+Full access also lets the keyboard use the shared App Group cache and write
+images to the iOS clipboard. Enable it only for QuickTask builds and sync
+servers you control. Apple treats full-access keyboards as higher-trust input
+extensions, so avoid entering sensitive text with the QuickTask keyboard active
+unless that risk is acceptable.
+
 ## Clipboard behavior
 
 Images are copied to the iOS clipboard; users still paste/send in target apps.
 The service and keyboard do not send content into third-party apps by
 themselves.
+
+The keyboard can insert text into the active field. It cannot directly send an
+image message or submit an upload form in WeChat, 1688 Merchant, Pinduoduo
+Merchant, Douyin Shop, or other third-party apps. After QuickTask copies an
+image, the user must manually paste and send/upload it in the target app.
+
+## Offline cache
+
+The iOS app writes synced copy items and latest clipboard metadata into the
+shared App Group cache. The keyboard reads that cache, so previously synced text
+items remain available while offline.
+
+The cache is not a conflict-free offline editing system. New server changes,
+revocations, or image updates are visible on iOS only after the app reaches the
+sync service again. Cached images may be removed by cache cleanup and should be
+treated as local convenience copies, not the only backup.
 
 ## Windows automatic clipboard sync
 
@@ -39,3 +61,5 @@ content that should not leave the local clipboard.
 - Each copy item can have up to 20 images.
 - Supported image types are PNG, JPEG, WebP, and GIF.
 - There is no server-side end-to-end encryption in this service.
+- The iOS keyboard copies one selected image to the clipboard at a time; it does
+  not batch-send multiple images into target apps.
