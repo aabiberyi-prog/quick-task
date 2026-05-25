@@ -7,9 +7,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, Position, Size, WebviewWindow};
+use tauri_plugin_clipboard_manager::ClipboardExt;
 
 const TASKS_FILE: &str = "tasks.json";
 const SETTINGS_FILE: &str = "settings.json";
+const SYNC_SETTINGS_FILE: &str = "sync-settings.json";
 const COPY_ITEMS_FILE: &str = "copy-items.json";
 const COPY_ASSETS_DIR: &str = "copy-assets";
 const COPY_FILE_CLIPBOARD_DIR: &str = "copy-file-clipboard";
@@ -79,6 +81,23 @@ struct SettingsPatch {
     hover_boost: Option<bool>,
     close_to_tray: Option<bool>,
     window: Option<WindowState>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct SyncSettings {
+    server_url: String,
+    device_token: Option<String>,
+    auto_clipboard_sync: bool,
+    last_sync_at: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PairDeviceInput {
+    server_url: String,
+    code: String,
+    device_name: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -209,6 +228,10 @@ fn settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join(SETTINGS_FILE))
 }
 
+fn sync_settings_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app_data_dir(app)?.join(SYNC_SETTINGS_FILE))
+}
+
 fn copy_items_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app_data_dir(app)?.join(COPY_ITEMS_FILE))
 }
@@ -238,6 +261,15 @@ fn default_settings() -> Settings {
     }
 }
 
+fn default_sync_settings() -> SyncSettings {
+    SyncSettings {
+        server_url: String::new(),
+        device_token: None,
+        auto_clipboard_sync: true,
+        last_sync_at: None,
+    }
+}
+
 fn load_tasks(app: &tauri::AppHandle) -> Result<Vec<Task>, String> {
     let path = tasks_path(app)?;
     Ok(read_json::<TasksFile>(&path)?.map(|file| file.tasks).unwrap_or_default())
@@ -261,6 +293,16 @@ fn load_settings(app: &tauri::AppHandle) -> Result<Settings, String> {
 
 fn save_settings(app: &tauri::AppHandle, settings: &Settings) -> Result<(), String> {
     let path = settings_path(app)?;
+    write_json(&path, settings)
+}
+
+fn load_sync_settings(app: &tauri::AppHandle) -> Result<SyncSettings, String> {
+    let path = sync_settings_path(app)?;
+    Ok(read_json::<SyncSettings>(&path)?.unwrap_or_else(default_sync_settings))
+}
+
+fn save_sync_settings(app: &tauri::AppHandle, settings: &SyncSettings) -> Result<(), String> {
+    let path = sync_settings_path(app)?;
     write_json(&path, settings)
 }
 
@@ -341,6 +383,160 @@ fn validate_copy_image_count(count: usize) -> Result<(), String> {
         return Err(format!("copy item can contain at most {} images", MAX_COPY_IMAGES));
     }
     Ok(())
+}
+
+fn validate_sync_server_url(server_url: &str) -> Result<String, String> {
+    let server_url = server_url.trim();
+    if server_url.is_empty()
+        || server_url.starts_with("http://")
+        || server_url.starts_with("https://")
+    {
+        Ok(server_url.to_string())
+    } else {
+        Err("serverUrl must be empty or start with http:// or https://".to_string())
+    }
+}
+
+fn optional_trimmed_string(
+    value: &serde_json::Value,
+    field: &str,
+) -> Result<Option<String>, String> {
+    if value.is_null() {
+        return Ok(None);
+    }
+
+    let raw = value
+        .as_str()
+        .ok_or_else(|| format!("{} must be a string or null", field))?
+        .trim()
+        .to_string();
+
+    if raw.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(raw))
+    }
+}
+
+fn apply_sync_settings_patch(
+    mut settings: SyncSettings,
+    patch: &serde_json::Value,
+) -> Result<SyncSettings, String> {
+    if let Some(value) = patch.get("serverUrl") {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| "serverUrl must be a string".to_string())?;
+        settings.server_url = validate_sync_server_url(raw)?;
+    }
+
+    if let Some(value) = patch.get("deviceToken") {
+        settings.device_token = optional_trimmed_string(value, "deviceToken")?;
+    }
+
+    if let Some(value) = patch.get("autoClipboardSync") {
+        settings.auto_clipboard_sync = value
+            .as_bool()
+            .ok_or_else(|| "autoClipboardSync must be a boolean".to_string())?;
+    }
+
+    if let Some(value) = patch.get("lastSyncAt") {
+        settings.last_sync_at = optional_trimmed_string(value, "lastSyncAt")?;
+    }
+
+    Ok(settings)
+}
+
+fn require_paired_sync_settings(settings: &SyncSettings) -> Result<(), String> {
+    if validate_sync_server_url(&settings.server_url)?.is_empty() {
+        return Err("serverUrl is required".to_string());
+    }
+
+    if settings
+        .device_token
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or_default()
+        .is_empty()
+    {
+        return Err("deviceToken is required; pair this device first".to_string());
+    }
+
+    Ok(())
+}
+
+fn sync_endpoint_url(settings: &SyncSettings, path: &str) -> Result<String, String> {
+    let server_url = validate_sync_server_url(&settings.server_url)?;
+    if server_url.is_empty() {
+        return Err("serverUrl is required".to_string());
+    }
+
+    let base = server_url.trim_end_matches('/');
+    let path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{}", path)
+    };
+
+    Ok(format!("{}{}", base, path))
+}
+
+fn sync_http_error(status: reqwest::StatusCode) -> String {
+    match status.as_u16() {
+        401 => "sync server rejected this device; pair again".to_string(),
+        404 => "sync server endpoint not found".to_string(),
+        410 => "sync pairing code expired or device was removed".to_string(),
+        413 => "sync payload is too large".to_string(),
+        415 => "sync payload type is unsupported".to_string(),
+        _ => format!("sync request failed with HTTP {}", status.as_u16()),
+    }
+}
+
+async fn sync_request(
+    settings: &SyncSettings,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let method =
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|error| error.to_string())?;
+    let url = sync_endpoint_url(settings, path)?;
+    let client = reqwest::Client::new();
+    let mut request = client
+        .request(method, url)
+        .header("Accept", "application/json");
+
+    if let Some(token) = settings
+        .device_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        request = request.bearer_auth(token);
+    }
+
+    if let Some(body) = body {
+        request = request.json(&body);
+    }
+
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("sync request failed: {}", error))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(sync_http_error(status));
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("failed to read sync response: {}", error))?;
+    if bytes.is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+
+    serde_json::from_slice(&bytes)
+        .map_err(|error| format!("failed to parse sync response: {}", error))
 }
 
 fn image_extension(mime_type: &str) -> Option<&'static str> {
@@ -1144,6 +1340,145 @@ fn copy_image_files_to_clipboard(app: tauri::AppHandle, id: String) -> Result<()
 }
 
 #[tauri::command]
+fn get_sync_settings(app: tauri::AppHandle) -> Result<SyncSettings, String> {
+    load_sync_settings(&app)
+}
+
+#[tauri::command]
+fn set_sync_settings(
+    app: tauri::AppHandle,
+    patch: serde_json::Value,
+) -> Result<SyncSettings, String> {
+    let settings = load_sync_settings(&app)?;
+    let settings = apply_sync_settings_patch(settings, &patch)?;
+    save_sync_settings(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn pair_device(
+    app: tauri::AppHandle,
+    input: PairDeviceInput,
+) -> Result<SyncSettings, String> {
+    let server_url = validate_sync_server_url(&input.server_url)?;
+    if server_url.is_empty() {
+        return Err("serverUrl is required".to_string());
+    }
+
+    let code = input.code.trim();
+    if code.is_empty() {
+        return Err("pairing code is required".to_string());
+    }
+
+    let device_name = input.device_name.trim();
+    if device_name.is_empty() {
+        return Err("deviceName is required".to_string());
+    }
+
+    let mut settings = load_sync_settings(&app)?;
+    settings.server_url = server_url;
+
+    let response = sync_request(
+        &settings,
+        "POST",
+        "/devices/pair",
+        Some(serde_json::json!({
+            "code": code,
+            "deviceName": device_name,
+            "platform": "windows"
+        })),
+    )
+    .await?;
+
+    let token = response
+        .get("deviceToken")
+        .or_else(|| response.get("device_token"))
+        .or_else(|| response.get("token"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| "sync server did not return a device token".to_string())?;
+
+    settings.device_token = Some(token.to_string());
+    save_sync_settings(&app, &settings)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn list_sync_devices(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
+    let settings = load_sync_settings(&app)?;
+    require_paired_sync_settings(&settings)?;
+
+    let response = sync_request(&settings, "GET", "/devices", None).await?;
+    if let Some(devices) = response.as_array() {
+        return Ok(devices.clone());
+    }
+
+    Ok(response
+        .get("devices")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+async fn unbind_sync_device(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    let settings = load_sync_settings(&app)?;
+    require_paired_sync_settings(&settings)?;
+
+    let id = id.trim();
+    if id.is_empty() || id.contains('/') || id.contains('?') || id.contains('#') {
+        return Err("device id is invalid".to_string());
+    }
+
+    sync_request(&settings, "DELETE", &format!("/devices/{}", id), None).await?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn sync_now(app: tauri::AppHandle) -> Result<(), String> {
+    let mut settings = load_sync_settings(&app)?;
+    require_paired_sync_settings(&settings)?;
+
+    sync_request(&settings, "GET", "/devices", None).await?;
+    settings.last_sync_at = Some(timestamp());
+    save_sync_settings(&app, &settings)
+}
+
+#[tauri::command]
+async fn sync_current_clipboard(app: tauri::AppHandle) -> Result<(), String> {
+    let settings = load_sync_settings(&app)?;
+    require_paired_sync_settings(&settings)?;
+
+    let text = match app.clipboard().read_text() {
+        Ok(text) => text,
+        Err(error) => {
+            let message = error.to_string();
+            if message.to_ascii_lowercase().contains("not available") {
+                return Ok(());
+            }
+            return Err(format!("failed to read clipboard text: {}", message));
+        }
+    };
+
+    if text.is_empty() {
+        return Ok(());
+    }
+
+    sync_request(
+        &settings,
+        "PUT",
+        "/clipboard/latest",
+        Some(serde_json::json!({
+            "kind": "text",
+            "text": text
+        })),
+    )
+    .await?;
+    Ok(())
+}
+
+#[tauri::command]
 fn get_settings(app: tauri::AppHandle) -> Result<Settings, String> {
     load_settings(&app)
 }
@@ -1339,6 +1674,61 @@ mod tests {
     }
 
     #[test]
+    fn default_sync_settings_match_expected_shape() {
+        let settings = default_sync_settings();
+        let serialized = serde_json::to_value(&settings).unwrap();
+
+        assert_eq!(settings.server_url, "");
+        assert_eq!(settings.device_token, None);
+        assert!(settings.auto_clipboard_sync);
+        assert_eq!(settings.last_sync_at, None);
+        assert_eq!(
+            serialized,
+            serde_json::json!({
+                "serverUrl": "",
+                "deviceToken": null,
+                "autoClipboardSync": true,
+                "lastSyncAt": null
+            })
+        );
+    }
+
+    #[test]
+    fn sync_settings_patch_trims_and_accepts_http_urls() {
+        let settings = apply_sync_settings_patch(
+            default_sync_settings(),
+            &serde_json::json!({
+                "serverUrl": " https://quicktask.example.com ",
+                "deviceToken": " qt_example ",
+                "autoClipboardSync": false,
+                "lastSyncAt": " 123 "
+            }),
+        )
+        .unwrap();
+
+        assert_eq!(settings.server_url, "https://quicktask.example.com");
+        assert_eq!(settings.device_token, Some("qt_example".to_string()));
+        assert!(!settings.auto_clipboard_sync);
+        assert_eq!(settings.last_sync_at, Some("123".to_string()));
+    }
+
+    #[test]
+    fn sync_settings_patch_rejects_non_http_urls() {
+        let error = apply_sync_settings_patch(
+            default_sync_settings(),
+            &serde_json::json!({
+                "serverUrl": "ftp://quicktask.example.com"
+            }),
+        )
+        .unwrap_err();
+
+        assert_eq!(
+            error,
+            "serverUrl must be empty or start with http:// or https://"
+        );
+    }
+
+    #[test]
     fn startup_registry_value_data_quotes_exe_path() {
         let path = PathBuf::from(r"D:\Desktop Todo\app.exe");
 
@@ -1501,6 +1891,13 @@ pub fn run() {
             reorder_copy_items,
             get_copy_payload,
             copy_image_files_to_clipboard,
+            get_sync_settings,
+            set_sync_settings,
+            pair_device,
+            list_sync_devices,
+            unbind_sync_device,
+            sync_now,
+            sync_current_clipboard,
             get_settings,
             set_settings,
             request_close,
