@@ -27,3 +27,14 @@ export const settingsApi = {
   close: () => invoke('request_close'),
   quit: () => invoke('quit_app'),
 };
+
+export const syncApi = {
+  getSettings: () => invoke('get_sync_settings'),
+  setSettings: (patch) => invoke('set_sync_settings', { patch }),
+  createPairingCode: () => invoke('create_pairing_code'),
+  pairDevice: (input) => invoke('pair_device', { input }),
+  listDevices: () => invoke('list_sync_devices'),
+  unbindDevice: (id) => invoke('unbind_sync_device', { id }),
+  syncNow: () => invoke('sync_now'),
+  syncCurrentClipboard: () => invoke('sync_current_clipboard'),
+};
