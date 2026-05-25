@@ -128,6 +128,12 @@ final class HostAppSyncFlowTests: XCTestCase {
         XCTAssertFalse(CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: "refund"))
     }
 
+    func testLatestClipboardFetchOnlyRunsForFullRefresh() {
+        XCTAssertTrue(CopyItemsCachePolicy.shouldFetchLatestClipboard(searchQuery: ""))
+        XCTAssertTrue(CopyItemsCachePolicy.shouldFetchLatestClipboard(searchQuery: "   "))
+        XCTAssertFalse(CopyItemsCachePolicy.shouldFetchLatestClipboard(searchQuery: "refund"))
+    }
+
     func testSyncServerURLRejectsNonBaseURLs() {
         XCTAssertNotNil(SyncServerURLValidator.url(from: "https://quicktask.example.com/api"))
         XCTAssertNil(SyncServerURLValidator.url(from: "ftp://quicktask.example.com"))

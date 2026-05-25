@@ -14,7 +14,7 @@ import CopyItemEditor from './components/CopyItemEditor';
 import SyncSettings from './components/SyncSettings';
 import { copyApi, settingsApi, syncApi, taskApi } from './tauri-api';
 import { reorderCopyItems, sortCopyItems } from './domain/copy';
-import { copyItemSyncFailureMessage, isSyncPaired } from './domain/sync';
+import { copyItemSyncFailureMessage, isSyncPaired, shouldRunAutoClipboardSync } from './domain/sync';
 import { sortTasks } from './domain/tasks';
 
 const { Content } = Layout;
@@ -130,6 +130,7 @@ function App() {
   const [syncStatus, setSyncStatus] = useState({ connected: false, lastSyncAt: '' });
   const [syncDevices, setSyncDevices] = useState([]);
   const copyNoticeTimer = useRef(null);
+  const autoClipboardSyncInFlight = useRef(false);
 
   const showCopyNotice = (text) => {
     if (copyNoticeTimer.current) {
@@ -204,6 +205,29 @@ function App() {
       window.clearTimeout(copyNoticeTimer.current);
     }
   }, []);
+
+  useEffect(() => {
+    const syncClipboard = async () => {
+      if (!shouldRunAutoClipboardSync(syncSettings, autoClipboardSyncInFlight.current)) {
+        return;
+      }
+
+      autoClipboardSyncInFlight.current = true;
+      try {
+        await syncApi.syncCurrentClipboard();
+        setSyncStatus((current) => ({ ...current, connected: true }));
+      } catch (error) {
+        console.warn('Automatic clipboard sync failed', error);
+        setSyncStatus((current) => ({ ...current, error: '剪贴板自动同步失败' }));
+      } finally {
+        autoClipboardSyncInFlight.current = false;
+      }
+    };
+
+    void syncClipboard();
+    const intervalId = window.setInterval(syncClipboard, 12000);
+    return () => window.clearInterval(intervalId);
+  }, [syncSettings.serverUrl, syncSettings.deviceToken, syncSettings.autoClipboardSync]);
 
   const completedTodos = useMemo(() => todos.filter((todo) => todo.done).length, [todos]);
 
@@ -311,6 +335,18 @@ function App() {
       console.error('Failed to sync current clipboard', error);
       setSyncStatus((current) => ({ ...current, connected: false, error: '剪贴板同步失败' }));
       message.error('剪贴板同步失败');
+    }
+  };
+
+  const handleCreatePairingCode = async () => {
+    try {
+      const response = await syncApi.createPairingCode();
+      message.success('配对码已生成');
+      return response;
+    } catch (error) {
+      console.error('Failed to create pairing code', error);
+      message.error('生成配对码失败');
+      throw error;
     }
   };
 
@@ -581,6 +617,7 @@ function App() {
                   devices={syncDevices}
                   onPatchSettings={patchSyncSettings}
                   onPair={handlePairDevice}
+                  onCreatePairingCode={handleCreatePairingCode}
                   onSyncNow={handleSyncNow}
                   onSyncClipboard={handleSyncClipboard}
                   onUnbindDevice={handleUnbindDevice}

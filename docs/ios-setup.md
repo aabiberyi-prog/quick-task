@@ -72,19 +72,21 @@ keyboard reads from that cache, so previously synced text items remain
 available when the phone is offline or the sync service is temporarily
 unreachable.
 
-The intended release cache policy is recent 200 text items plus recently used
-images. Current code includes a `Shared/ImageCache` helper for recent 200 text
-items, but the host app currently saves the full synced list for the keyboard.
-Before release, verify the recent 200 strategy on macOS and a real iPhone, or
-update this guide if the implementation remains full-list caching.
+The host app saves the full synced copy-item list for the keyboard during a
+full refresh. It also downloads each copy-item image into `Shared/ImageCache`
+so the keyboard can copy images without doing network work. Search results do
+not replace the shared full-list cache.
 
-`AppGroupStore` supports a `latestClipboard` field, but the current iOS sync
-flow is not wired to `/clipboard/latest`. Do not treat latest clipboard sync as
-available on iOS until that integration is implemented and verified.
+The iOS host app also caches `/clipboard/latest` during full copy-item refreshes
+and when Settings opens. The keyboard shows cached shared clipboard text when it
+is available. If the latest-clipboard request fails, existing copy item cache
+data is kept.
 
 Offline edits or new server content are not visible to the keyboard until the
-iOS app can reach the sync service and refresh the cache. Cached images are
-limited by the local image cache and may be evicted by app cleanup.
+iOS app can reach the sync service and refresh the cache. If an image download
+fails, the text list remains available, but the keyboard may report that the
+image cache is missing for that image. Cached images are limited by the local
+image cache and may be evicted by app cleanup.
 
 ## Image paste limitation
 
@@ -116,8 +118,9 @@ Last checked on 2026-05-25 in Windows PowerShell:
 | --- | --- |
 | `npm test` | Passed |
 | `cd sync-service; npm test` | Passed |
-| `cd src-tauri; cargo test` | Passed |
+| `cd src-tauri; cargo test` | See latest worker verification; Windows environment result may vary by Rust dependencies and cache state. |
 | `git diff --check` | Passed; Git printed CRLF working-copy warnings only |
-| Docker Compose build/up and `curl http://localhost:8080/health` | Not verified; `where.exe docker` did not find Docker |
-| Xcode iOS simulator tests | Not verified; `where.exe xcodebuild` did not find Xcode |
+| `where.exe docker` | Not found |
+| `where.exe xcodebuild` | Not found |
+| Xcode iOS simulator tests | Not verified; `xcodebuild` was not available |
 | Real-device keyboard, TestFlight, and target-app matrix | Not verified in this Windows environment |

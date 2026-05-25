@@ -11,6 +11,7 @@ $env:QUICKTASK_DATABASE_PATH = "$PWD\data\quicktask.sqlite"
 $env:QUICKTASK_IMAGE_ROOT = "$PWD\data\images"
 $env:QUICKTASK_PUBLIC_BASE_URL = "http://localhost:8080"
 $env:QUICKTASK_TOKEN_SECRET = "replace-with-a-random-secret-at-least-16-chars"
+$env:QUICKTASK_BOOTSTRAP_SECRET = "replace-with-a-random-bootstrap-secret"
 $env:QUICKTASK_PORT = "8080"
 npm start
 ```
@@ -35,6 +36,7 @@ Expected response:
 | `QUICKTASK_IMAGE_ROOT` | No | `/data/images` | Directory for uploaded images and thumbnails. |
 | `QUICKTASK_PUBLIC_BASE_URL` | Yes | None | Public URL used by clients. |
 | `QUICKTASK_TOKEN_SECRET` | Yes | None | Secret used to hash device tokens. Use a long random value. |
+| `QUICKTASK_BOOTSTRAP_SECRET` | No | None | Optional emergency secret for creating the first pairing code with `x-quicktask-bootstrap-secret`. Use at least 16 characters. |
 | `QUICKTASK_PORT` | No | `8080` | HTTP listen port. |
 
 ## Docker run
@@ -43,6 +45,7 @@ Edit `compose.yaml` before first use:
 
 - Set `QUICKTASK_PUBLIC_BASE_URL` to the HTTPS hostname clients will use.
 - Replace `QUICKTASK_TOKEN_SECRET` with a long random secret.
+- Replace `QUICKTASK_BOOTSTRAP_SECRET` if you need first-device or emergency pairing without an already paired device.
 
 Then run:
 

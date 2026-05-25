@@ -11,6 +11,7 @@ function SyncSettings({
   devices,
   onPatchSettings,
   onPair,
+  onCreatePairingCode,
   onSyncNow,
   onSyncClipboard,
   onUnbindDevice,
@@ -21,10 +22,13 @@ function SyncSettings({
   const [pairLoading, setPairLoading] = useState(false);
   const [syncNowLoading, setSyncNowLoading] = useState(false);
   const [syncClipboardLoading, setSyncClipboardLoading] = useState(false);
+  const [pairingCodeLoading, setPairingCodeLoading] = useState(false);
+  const [generatedPairingCode, setGeneratedPairingCode] = useState(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const savingServerUrl = useRef('');
   const submittedServerUrl = useRef(settings?.serverUrl || '');
   const autoClipboardSync = settings?.autoClipboardSync ?? true;
+  const isPaired = Boolean(settings?.deviceToken?.trim());
 
   useEffect(() => {
     setServerUrl(settings?.serverUrl || '');
@@ -72,6 +76,18 @@ function SyncSettings({
     }
   };
 
+  const handleCreatePairingCode = async () => {
+    if (pairingCodeLoading || !onCreatePairingCode) return;
+
+    setPairingCodeLoading(true);
+    try {
+      const response = await onCreatePairingCode();
+      setGeneratedPairingCode(response);
+    } finally {
+      setPairingCodeLoading(false);
+    }
+  };
+
   const handleSyncNow = async () => {
     if (syncNowLoading) return;
 
@@ -109,7 +125,7 @@ function SyncSettings({
         />
       </Flex>
       <Flex justify="space-between" align="center" className="sync-switch-row">
-        <Text>自动同步剪贴板</Text>
+        <Text>自动同步剪贴板文本</Text>
         <Switch
           size="small"
           checked={autoClipboardSync}
@@ -128,19 +144,32 @@ function SyncSettings({
         <Input
           size="small"
           value={deviceName}
-          placeholder="设备名"
+          placeholder="设备名称"
           onChange={(event) => setDeviceName(event.target.value)}
         />
         <Button size="small" type="primary" loading={pairLoading} onClick={handlePair}>
           配对
         </Button>
       </Flex>
+      {isPaired && (
+        <Flex vertical gap={6} className="sync-generated-code">
+          <Button size="small" loading={pairingCodeLoading} onClick={handleCreatePairingCode}>
+            生成配对码
+          </Button>
+          {generatedPairingCode && (
+            <div className="sync-code-box">
+              <Text strong copyable>{generatedPairingCode.code}</Text>
+              <Text type="secondary">Expires: {generatedPairingCode.expiresAt}</Text>
+            </div>
+          )}
+        </Flex>
+      )}
       <Space.Compact block className="sync-actions">
         <Button size="small" loading={syncNowLoading} onClick={handleSyncNow}>
           立即同步
         </Button>
         <Button size="small" loading={syncClipboardLoading} onClick={handleSyncClipboard}>
-          当前剪贴板
+          同步当前剪贴板
         </Button>
       </Space.Compact>
       <Flex vertical gap={6} className="sync-devices">

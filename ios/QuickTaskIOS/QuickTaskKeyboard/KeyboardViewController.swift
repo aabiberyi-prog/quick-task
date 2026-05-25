@@ -5,6 +5,7 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
     private let keyboardClipboard = KeyboardClipboard()
     private var visibleItems: [CopyItem] = []
     private var selectedItem: CopyItem?
+    private var latestClipboard: LatestClipboard?
 
     private let searchField = UITextField()
     private let clipboardLabel = UILabel()
@@ -34,6 +35,7 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
 
     private func reloadFromCache() {
         dataSource = KeyboardDataSource()
+        latestClipboard = try? AppGroupStore().loadLatestClipboard()
         if dataSource.loadError != nil {
             statusLabel.text = "无法读取共享缓存，请确认已启用完全访问"
         } else {
@@ -122,6 +124,19 @@ final class KeyboardViewController: UIInputViewController, UITextFieldDelegate {
     }
 
     private func updateClipboardStatus() {
+        if let latestClipboard {
+            if latestClipboard.kind == "text",
+               let text = latestClipboard.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !text.isEmpty {
+                clipboardLabel.text = "共享剪贴板文本：\(text)"
+                return
+            }
+            if latestClipboard.kind == "image" {
+                clipboardLabel.text = "共享剪贴板：图片已同步，请从复制项中复制图片"
+                return
+            }
+        }
+
         let pasteboard = UIPasteboard.general
         if pasteboard.hasImages {
             clipboardLabel.text = "iPhone 剪贴板：已有图片，可在目标应用粘贴"

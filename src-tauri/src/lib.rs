@@ -102,6 +102,13 @@ struct PairDeviceInput {
     device_name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PairingCodeResponse {
+    code: String,
+    expires_at: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TasksFile {
@@ -556,6 +563,34 @@ fn sync_http_error(status: reqwest::StatusCode) -> String {
 
 fn should_upload_clipboard_text(text: &str) -> bool {
     !text.trim().is_empty()
+}
+
+fn pairing_code_request_body() -> serde_json::Value {
+    serde_json::json!({
+        "deviceName": "Windows QuickTask",
+        "platform": "windows"
+    })
+}
+
+fn parse_pairing_code_response(response: serde_json::Value) -> Result<PairingCodeResponse, String> {
+    let code = response
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|code| !code.is_empty())
+        .ok_or_else(|| "sync server did not return a pairing code".to_string())?;
+    let expires_at = response
+        .get("expiresAt")
+        .or_else(|| response.get("expires_at"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|expires_at| !expires_at.is_empty())
+        .ok_or_else(|| "sync server did not return a pairing code expiry".to_string())?;
+
+    Ok(PairingCodeResponse {
+        code: code.to_string(),
+        expires_at: expires_at.to_string(),
+    })
 }
 
 async fn sync_request(
@@ -1829,6 +1864,22 @@ async fn pair_device(
 }
 
 #[tauri::command]
+async fn create_pairing_code(app: tauri::AppHandle) -> Result<PairingCodeResponse, String> {
+    let settings = load_sync_settings(&app)?;
+    require_paired_sync_settings(&settings)?;
+
+    let response = sync_request(
+        &settings,
+        "POST",
+        "/pairing-codes",
+        Some(pairing_code_request_body()),
+    )
+    .await?;
+
+    parse_pairing_code_response(response)
+}
+
+#[tauri::command]
 async fn list_sync_devices(app: tauri::AppHandle) -> Result<Vec<serde_json::Value>, String> {
     let settings = load_sync_settings(&app)?;
     require_paired_sync_settings(&settings)?;
@@ -2399,6 +2450,40 @@ mod tests {
     }
 
     #[test]
+    fn pairing_code_request_body_uses_windows_identity() {
+        assert_eq!(
+            pairing_code_request_body(),
+            serde_json::json!({
+                "deviceName": "Windows QuickTask",
+                "platform": "windows"
+            })
+        );
+    }
+
+    #[test]
+    fn pairing_code_response_parses_code_and_expiry() {
+        let response = parse_pairing_code_response(serde_json::json!({
+            "code": "ABCD1234",
+            "expiresAt": "2026-05-25T08:00:00.000Z"
+        }))
+        .unwrap();
+
+        assert_eq!(response.code, "ABCD1234");
+        assert_eq!(response.expires_at, "2026-05-25T08:00:00.000Z");
+    }
+
+    #[test]
+    fn pairing_code_response_requires_non_empty_code() {
+        let error = parse_pairing_code_response(serde_json::json!({
+            "code": "",
+            "expiresAt": "2026-05-25T08:00:00.000Z"
+        }))
+        .unwrap_err();
+
+        assert_eq!(error, "sync server did not return a pairing code");
+    }
+
+    #[test]
     fn clipboard_text_upload_skips_trim_empty_text() {
         assert!(!should_upload_clipboard_text(" \r\n\t "));
         assert!(should_upload_clipboard_text(" text "));
@@ -2570,6 +2655,7 @@ pub fn run() {
             get_sync_settings,
             set_sync_settings,
             pair_device,
+            create_pairing_code,
             list_sync_devices,
             unbind_sync_device,
             sync_now,

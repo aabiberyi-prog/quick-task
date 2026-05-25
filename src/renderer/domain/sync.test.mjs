@@ -5,6 +5,7 @@ import {
   copyItemSyncFailureMessage,
   isSyncPaired,
   mergeCopyItems,
+  shouldRunAutoClipboardSync,
   shouldUploadClipboard,
 } from './sync.js';
 
@@ -65,6 +66,14 @@ test('isSyncPaired requires a non-empty device token', () => {
   assert.equal(isSyncPaired({ deviceToken: ' qt_token ' }), true);
   assert.equal(isSyncPaired({ deviceToken: ' ' }), false);
   assert.equal(isSyncPaired({}), false);
+});
+
+test('shouldRunAutoClipboardSync requires pairing, enabled setting, and no active request', () => {
+  assert.equal(shouldRunAutoClipboardSync({ deviceToken: 'qt_token', autoClipboardSync: true }, false), true);
+  assert.equal(shouldRunAutoClipboardSync({ deviceToken: 'qt_token' }, false), true);
+  assert.equal(shouldRunAutoClipboardSync({ deviceToken: 'qt_token', autoClipboardSync: false }, false), false);
+  assert.equal(shouldRunAutoClipboardSync({ deviceToken: 'qt_token', autoClipboardSync: true }, true), false);
+  assert.equal(shouldRunAutoClipboardSync({ deviceToken: '', autoClipboardSync: true }, false), false);
 });
 
 test('copyItemSyncFailureMessage makes local save outcome clear', () => {

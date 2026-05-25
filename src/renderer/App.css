@@ -402,6 +402,27 @@ body {
   border-radius: 6px;
 }
 
+.sync-generated-code {
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+}
+
+.sync-code-box {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 6px 8px;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 6px;
+}
+
+.sync-code-box .ant-typography {
+  color: rgba(20, 28, 42, 0.92);
+  font-size: 12px;
+}
+
 .sync-devices {
   min-height: 0;
 }

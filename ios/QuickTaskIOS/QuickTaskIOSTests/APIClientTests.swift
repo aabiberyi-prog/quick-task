@@ -28,6 +28,16 @@ final class APIClientTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer qt_test")
     }
 
+    func testLatestClipboardRequestUsesEndpointAndBearerToken() throws {
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+
+        let request = try client.makeRequest(for: .latestClipboard)
+
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.url?.path, "/clipboard/latest")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer qt_test")
+    }
+
     func testSearchCopyItemsRequestUsesSearchEndpointAndEncodesQuery() throws {
         let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
 
@@ -111,6 +121,16 @@ final class APIClientTests: XCTestCase {
         let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: nil)
 
         XCTAssertEqual(try client.decodePairResult(from: data), PairResult(deviceId: "device-1", token: "qt_token"))
+    }
+
+    func testLatestClipboardResponseParsesText() throws {
+        let data = #"{"id":"shared","sourceDeviceId":"device-1","kind":"text","text":"hello","imageId":null,"updatedAt":"2026-05-25T08:00:00Z"}"#.data(using: .utf8)!
+        let client = APIClient(baseURL: URL(string: "https://quicktask.example.com")!, token: "qt_test")
+
+        XCTAssertEqual(
+            try client.decodeLatestClipboard(from: data),
+            LatestClipboard(kind: "text", text: "hello", imageId: nil, updatedAt: "2026-05-25T08:00:00Z")
+        )
     }
 
     func testHTTPErrorThrowsStatusAndBody() async throws {

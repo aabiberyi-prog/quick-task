@@ -10,6 +10,7 @@ export async function createTestApp(overrides = {}) {
     imageRoot,
     tokenSecret: 'test-secret-with-16-chars',
     publicBaseUrl: 'https://quicktask.example.com',
+    bootstrapSecret: 'test-bootstrap-secret',
     maxImageBytes: 10 * 1024 * 1024,
     maxImagesPerItem: 20,
     ...overrides,
@@ -19,10 +20,15 @@ export async function createTestApp(overrides = {}) {
     return { authorization: `Bearer ${token}` };
   }
 
+  function bootstrapHeaders(secret = app.config.bootstrapSecret) {
+    return { 'x-quicktask-bootstrap-secret': secret };
+  }
+
   async function pairDevice(name, platform) {
     const codeResponse = await app.inject({
       method: 'POST',
       url: '/pairing-codes',
+      headers: bootstrapHeaders(),
       payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
     });
     const { code } = codeResponse.json();
@@ -41,7 +47,7 @@ export async function createTestApp(overrides = {}) {
     await rm(imageRoot, { recursive: true, force: true });
   }
 
-  return { app, authHeaders, pairDevice, close };
+  return { app, authHeaders, bootstrapHeaders, pairDevice, close };
 }
 
 export function tinyPngBuffer() {

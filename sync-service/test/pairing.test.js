@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { createTestApp } from './helpers.js';
 
 test('pairing code can be exchanged once for a device token', async (t) => {
-  const { app, authHeaders, close } = await createTestApp();
+  const { app, authHeaders, bootstrapHeaders, close } = await createTestApp();
   t.after(close);
 
   const codeResponse = await app.inject({
     method: 'POST',
     url: '/pairing-codes',
+    headers: bootstrapHeaders(),
     payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
   });
   assert.equal(codeResponse.statusCode, 201);
@@ -39,6 +40,50 @@ test('pairing code can be exchanged once for a device token', async (t) => {
 
 });
 
+test('pairing code creation rejects unauthenticated requests', async (t) => {
+  const { app, close } = await createTestApp();
+  t.after(close);
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/pairing-codes',
+    payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
+  });
+
+  assert.equal(response.statusCode, 401);
+});
+
+test('pairing code creation allows bootstrap secret', async (t) => {
+  const { app, bootstrapHeaders, close } = await createTestApp();
+  t.after(close);
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/pairing-codes',
+    headers: bootstrapHeaders(),
+    payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.match(response.json().code, /^[A-Z0-9]{8}$/);
+});
+
+test('pairing code creation allows paired device token', async (t) => {
+  const { app, pairDevice, authHeaders, close } = await createTestApp();
+  t.after(close);
+  const { token } = await pairDevice('Windows QuickTask', 'windows');
+
+  const response = await app.inject({
+    method: 'POST',
+    url: '/pairing-codes',
+    headers: authHeaders(token),
+    payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
+  });
+
+  assert.equal(response.statusCode, 201);
+  assert.match(response.json().code, /^[A-Z0-9]{8}$/);
+});
+
 test('revoked device token is rejected', async (t) => {
   const { app, pairDevice, authHeaders, close } = await createTestApp();
   t.after(close);
@@ -61,12 +106,13 @@ test('revoked device token is rejected', async (t) => {
 });
 
 test('pairing code creation rejects invalid platform', async (t) => {
-  const { app, close } = await createTestApp();
+  const { app, bootstrapHeaders, close } = await createTestApp();
   t.after(close);
 
   const response = await app.inject({
     method: 'POST',
     url: '/pairing-codes',
+    headers: bootstrapHeaders(),
     payload: { deviceName: 'Windows QuickTask', platform: 'bad_platform' },
   });
 
@@ -74,12 +120,13 @@ test('pairing code creation rejects invalid platform', async (t) => {
 });
 
 test('device pairing rejects invalid platform', async (t) => {
-  const { app, close } = await createTestApp();
+  const { app, bootstrapHeaders, close } = await createTestApp();
   t.after(close);
 
   const codeResponse = await app.inject({
     method: 'POST',
     url: '/pairing-codes',
+    headers: bootstrapHeaders(),
     payload: { deviceName: 'Windows QuickTask', platform: 'windows' },
   });
   const { code } = codeResponse.json();

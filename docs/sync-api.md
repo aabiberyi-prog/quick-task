@@ -11,7 +11,16 @@ Authorization: Bearer <device-token>
 ```
 
 Device tokens are returned by `POST /devices/pair`. Pairing endpoints do not
-require authentication.
+all have an explicit authentication model: creating a pairing code requires an
+already paired device token or the optional bootstrap secret, while exchanging a
+code for a token remains unauthenticated because the code itself is the
+short-lived credential.
+
+Initial or emergency pairing-code creation can use:
+
+```http
+x-quicktask-bootstrap-secret: <QUICKTASK_BOOTSTRAP_SECRET>
+```
 
 ## Health
 
@@ -30,6 +39,9 @@ Response:
 ### `POST /pairing-codes`
 
 Creates a one-time pairing code.
+
+Requires either `Authorization: Bearer <device-token>` or
+`x-quicktask-bootstrap-secret` matching `QUICKTASK_BOOTSTRAP_SECRET`.
 
 Request:
 

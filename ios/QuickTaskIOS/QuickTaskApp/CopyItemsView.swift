@@ -103,6 +103,10 @@ struct CopyItemsView: View {
                 if CopyItemsCachePolicy.shouldWriteSharedCache(searchQuery: query) {
                     try store.saveCopyItems(loadedItems)
                 }
+                if CopyItemsCachePolicy.shouldFetchLatestClipboard(searchQuery: query),
+                   let latestClipboard = try? await client.latestClipboard() {
+                    try? store.saveLatestClipboard(latestClipboard)
+                }
                 settings.markSyncSuccess()
                 errorText = nil
             } else {
@@ -124,6 +128,10 @@ struct CopyItemsView: View {
 
 enum CopyItemsCachePolicy {
     static func shouldWriteSharedCache(searchQuery: String) -> Bool {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func shouldFetchLatestClipboard(searchQuery: String) -> Bool {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 }

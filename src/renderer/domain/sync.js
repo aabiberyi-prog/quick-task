@@ -38,3 +38,7 @@ export function shouldUploadClipboard(value, lastFingerprint) {
   const fingerprint = clipboardFingerprint(value);
   return !fingerprint || fingerprint !== lastFingerprint;
 }
+
+export function shouldRunAutoClipboardSync(settings, inFlight) {
+  return isSyncPaired(settings) && settings?.autoClipboardSync !== false && !inFlight;
+}

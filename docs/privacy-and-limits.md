@@ -39,8 +39,9 @@ image, the user must manually paste and send/upload it in the target app.
 
 ## Offline cache
 
-The iOS app writes synced copy items into the shared App Group cache. The
-keyboard reads that cache, so previously synced text items remain available
+The iOS app writes synced copy items and the latest shared clipboard value into
+the shared App Group cache. The keyboard reads that cache, so previously synced
+text items and the most recently cached shared clipboard text remain visible
 while offline.
 
 The intended release cache policy is recent 200 text items plus recently used
@@ -49,9 +50,9 @@ items, but the host app currently saves the full synced list for the keyboard.
 Verify the recent 200 strategy on macOS and a real iPhone before release, or
 document full-list caching as the shipped behavior.
 
-`AppGroupStore` supports a `latestClipboard` field, but the current iOS sync
-flow is not wired to `/clipboard/latest`. Do not assume latest clipboard data is
-synced to iOS until that route is connected and verified.
+The iOS app refreshes `/clipboard/latest` during full copy-item refreshes and
+when Settings opens. A latest-clipboard refresh failure does not invalidate the
+copy item cache.
 
 The cache is not a conflict-free offline editing system. New server changes,
 revocations, or image updates are visible on iOS only after the app reaches the
@@ -60,8 +61,11 @@ treated as local convenience copies, not the only backup.
 
 ## Windows automatic clipboard sync
 
-Automatic Windows clipboard sync is default-on and can be disabled. Disable it
-when sharing a Windows account, using sensitive applications, or working with
+Automatic Windows clipboard sync is default-on and can be disabled. It currently
+uploads text from the Windows clipboard to `/clipboard/latest`; it does not
+upload desktop system clipboard images. Images are handled through copy item
+image sync and the iOS keyboard image-copy flow. Disable automatic sync when
+sharing a Windows account, using sensitive applications, or working with
 content that should not leave the local clipboard.
 
 ## Current limits

@@ -63,6 +63,7 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .task {
                 refreshCacheSize()
+                await refreshLatestClipboard()
             }
         }
     }
@@ -83,6 +84,21 @@ struct SettingsView: View {
         } catch {
             cacheSizeText = "未知"
             cacheErrorText = error.localizedDescription
+        }
+    }
+
+    private func refreshLatestClipboard() async {
+        guard settings.isPaired else {
+            return
+        }
+
+        do {
+            let client = try settings.apiClient()
+            let latestClipboard = try await client.latestClipboard()
+            try store.saveLatestClipboard(latestClipboard)
+            refreshCacheSize()
+        } catch {
+            return
         }
     }
 
