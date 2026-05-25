@@ -2,7 +2,9 @@ import Fastify from 'fastify';
 import { authenticate } from './auth.js';
 import { openDatabase, migrate } from './db.js';
 import { registerCopyItemRoutes } from './routes/copy-items.js';
+import { registerClipboardRoutes } from './routes/clipboard.js';
 import { registerDeviceRoutes } from './routes/devices.js';
+import { registerImageRoutes } from './routes/images.js';
 import { registerPairingRoutes } from './routes/pairing.js';
 
 export async function buildServer(config) {
@@ -18,6 +20,8 @@ export async function buildServer(config) {
   await registerPairingRoutes(app);
   await registerDeviceRoutes(app);
   await registerCopyItemRoutes(app);
+  await registerImageRoutes(app);
+  await registerClipboardRoutes(app);
 
   app.addHook('onClose', async () => {
     db.close();

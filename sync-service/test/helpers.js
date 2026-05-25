@@ -43,3 +43,10 @@ export async function createTestApp(overrides = {}) {
 
   return { app, authHeaders, pairDevice, close };
 }
+
+export function tinyPngBuffer() {
+  return Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+    'base64',
+  );
+}
