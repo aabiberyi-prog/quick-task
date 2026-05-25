@@ -913,6 +913,17 @@ fn should_push_copy_item_order(
     local_sorted == remote_sorted
 }
 
+fn apply_copy_item_order(items: &mut [CopyItem], ids: &[String]) {
+    for (order, id) in ids.iter().enumerate() {
+        if let Some(item) = items
+            .iter_mut()
+            .find(|item| item.id == *id && item.deleted_at.is_none())
+        {
+            item.order = order as i32;
+        }
+    }
+}
+
 async fn push_copy_item_order_if_needed(
     settings: &SyncSettings,
     local_items: &[CopyItem],
@@ -1722,15 +1733,7 @@ fn reorder_copy_items(app: tauri::AppHandle, ids: Vec<String>) -> Result<(), Str
         }
     }
 
-    for (order, id) in ids.iter().enumerate() {
-        if let Some(item) = items
-            .iter_mut()
-            .find(|item| item.id == *id && item.deleted_at.is_none())
-        {
-            item.order = order as i32;
-            item.updated_at = timestamp();
-        }
-    }
+    apply_copy_item_order(&mut items, &ids);
 
     save_copy_items(&app, &items)
 }
@@ -2323,6 +2326,46 @@ mod tests {
         ];
 
         assert!(!should_push_copy_item_order(false, &local_items, &remote_items));
+        assert!(should_push_copy_item_order(true, &local_items, &remote_items));
+    }
+
+    #[test]
+    fn local_reorder_does_not_push_stale_text_over_newer_remote_text() {
+        let mut first = copy_item_for_test();
+        first.updated_at = "2026-05-22T01:00:00.000Z".to_string();
+        let mut second = copy_item_for_test();
+        second.id = "copy-2".to_string();
+        second.order = 1;
+        second.updated_at = "2026-05-22T01:00:00.000Z".to_string();
+        let mut local_items = vec![first, second];
+        let remote_items = vec![
+            RemoteCopyItem {
+                id: "copy-1".to_string(),
+                title: "Quote <A>".to_string(),
+                text: "Remote newer text".to_string(),
+                order: 0,
+                created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
+                updated_at: Some("2026-05-22T02:00:00.000Z".to_string()),
+                deleted_at: None,
+            },
+            RemoteCopyItem {
+                id: "copy-2".to_string(),
+                title: "Second".to_string(),
+                text: String::new(),
+                order: 1,
+                created_at: Some("2026-05-22T00:00:00.000Z".to_string()),
+                updated_at: Some("2026-05-22T02:00:00.000Z".to_string()),
+                deleted_at: None,
+            },
+        ];
+
+        apply_copy_item_order(&mut local_items, &["copy-2".to_string(), "copy-1".to_string()]);
+
+        let local_first = local_items
+            .iter()
+            .find(|item| item.id == "copy-1")
+            .unwrap();
+        assert!(!should_push_local_copy_item(local_first, &remote_items[0]));
         assert!(should_push_copy_item_order(true, &local_items, &remote_items));
     }
 
