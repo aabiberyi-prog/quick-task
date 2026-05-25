@@ -25,6 +25,9 @@
 		000000000000000000000415 /* CopyItemEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000214 /* CopyItemEditorView.swift */; };
 		000000000000000000000416 /* DevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000215 /* DevicesView.swift */; };
 		000000000000000000000417 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000216 /* SettingsView.swift */; };
+		000000000000000000000418 /* KeyboardDataSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000217 /* KeyboardDataSource.swift */; };
+		000000000000000000000419 /* KeyboardClipboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000218 /* KeyboardClipboard.swift */; };
+		000000000000000000000420 /* KeyboardDataSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000219 /* KeyboardDataSourceTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,6 +44,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 000000000000000000000600;
 			remoteInfo = QuickTaskApp;
+		};
+		000000000000000000000704 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000000000601;
+			remoteInfo = QuickTaskKeyboard;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -76,15 +86,20 @@
 		000000000000000000000214 /* CopyItemEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CopyItemEditorView.swift; sourceTree = "<group>"; };
 		000000000000000000000215 /* DevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesView.swift; sourceTree = "<group>"; };
 		000000000000000000000216 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		000000000000000000000217 /* KeyboardDataSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDataSource.swift; sourceTree = "<group>"; };
+		000000000000000000000218 /* KeyboardClipboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardClipboard.swift; sourceTree = "<group>"; };
+		000000000000000000000219 /* KeyboardDataSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardDataSourceTests.swift; sourceTree = "<group>"; };
 		000000000000000000000300 /* QuickTaskApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = QuickTaskApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000301 /* QuickTaskKeyboard.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = QuickTaskKeyboard.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000302 /* QuickTaskIOSTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuickTaskIOSTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000303 /* QuickTaskKeyboardTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = QuickTaskKeyboardTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		000000000000000000000501 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000511 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000521 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000531 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -95,6 +110,7 @@
 				000000000000000000000102 /* QuickTaskApp */,
 				000000000000000000000103 /* QuickTaskKeyboard */,
 				000000000000000000000104 /* QuickTaskIOSTests */,
+				000000000000000000000106 /* QuickTaskKeyboardTests */,
 				000000000000000000000105 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -129,6 +145,8 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000207 /* KeyboardViewController.swift */,
+				000000000000000000000217 /* KeyboardDataSource.swift */,
+				000000000000000000000218 /* KeyboardClipboard.swift */,
 				000000000000000000000208 /* Info.plist */,
 				000000000000000000000209 /* QuickTaskKeyboard.entitlements */,
 			);
@@ -144,12 +162,21 @@
 			path = QuickTaskIOSTests;
 			sourceTree = "<group>";
 		};
+		000000000000000000000106 /* QuickTaskKeyboardTests */ = {
+			isa = PBXGroup;
+			children = (
+				000000000000000000000219 /* KeyboardDataSourceTests.swift */,
+			);
+			path = QuickTaskKeyboardTests;
+			sourceTree = "<group>";
+		};
 		000000000000000000000105 /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				000000000000000000000300 /* QuickTaskApp.app */,
 				000000000000000000000301 /* QuickTaskKeyboard.appex */,
 				000000000000000000000302 /* QuickTaskIOSTests.xctest */,
+				000000000000000000000303 /* QuickTaskKeyboardTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -207,6 +234,23 @@
 			productReference = 000000000000000000000302 /* QuickTaskIOSTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		000000000000000000000603 /* QuickTaskKeyboardTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000000000940 /* Build configuration list for PBXNativeTarget "QuickTaskKeyboardTests" */;
+			buildPhases = (
+				000000000000000000000530 /* Sources */,
+				000000000000000000000531 /* Frameworks */,
+				000000000000000000000532 /* Resources */,
+			);
+			buildRules = ();
+			dependencies = (
+				000000000000000000000705 /* PBXTargetDependency */,
+			);
+			name = QuickTaskKeyboardTests;
+			productName = QuickTaskKeyboardTests;
+			productReference = 000000000000000000000303 /* QuickTaskKeyboardTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -227,6 +271,10 @@
 						CreatedOnToolsVersion = 16.0;
 						TestTargetID = 000000000000000000000600;
 					};
+					000000000000000000000603 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = 000000000000000000000601;
+					};
 				};
 			};
 			buildConfigurationList = 000000000000000000000930 /* Build configuration list for PBXProject "QuickTaskIOS" */;
@@ -245,6 +293,7 @@
 				000000000000000000000600 /* QuickTaskApp */,
 				000000000000000000000601 /* QuickTaskKeyboard */,
 				000000000000000000000602 /* QuickTaskIOSTests */,
+				000000000000000000000603 /* QuickTaskKeyboardTests */,
 			);
 		};
 /* End PBXProject section */
@@ -253,6 +302,7 @@
 		000000000000000000000502 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000512 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 		000000000000000000000522 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000532 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -278,10 +328,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000405 /* Models.swift in Sources */,
-				000000000000000000000406 /* APIClient.swift in Sources */,
 				000000000000000000000407 /* AppGroupStore.swift in Sources */,
 				000000000000000000000408 /* ImageCache.swift in Sources */,
 				000000000000000000000409 /* KeyboardViewController.swift in Sources */,
+				000000000000000000000418 /* KeyboardDataSource.swift in Sources */,
+				000000000000000000000419 /* KeyboardClipboard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -294,11 +345,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		000000000000000000000530 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				000000000000000000000420 /* KeyboardDataSourceTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
 		000000000000000000000702 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000601 /* QuickTaskKeyboard */; targetProxy = 000000000000000000000700 /* PBXContainerItemProxy */; };
 		000000000000000000000703 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000600 /* QuickTaskApp */; targetProxy = 000000000000000000000701 /* PBXContainerItemProxy */; };
+		000000000000000000000705 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 000000000000000000000601 /* QuickTaskKeyboard */; targetProxy = 000000000000000000000704 /* PBXContainerItemProxy */; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -540,6 +600,42 @@
 			};
 			name = Release;
 		};
+		000000000000000000000808 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.local.quicktask.ios.keyboard.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		000000000000000000000809 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.local.quicktask.ios.keyboard.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -566,6 +662,15 @@
 			buildConfigurations = (
 				000000000000000000000806 /* Debug */,
 				000000000000000000000807 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		000000000000000000000940 /* Build configuration list for PBXNativeTarget "QuickTaskKeyboardTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000000000808 /* Debug */,
+				000000000000000000000809 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
