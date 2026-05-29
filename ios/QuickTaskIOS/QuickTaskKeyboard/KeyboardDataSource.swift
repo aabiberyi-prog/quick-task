@@ -21,11 +21,11 @@ final class KeyboardDataSource {
         self.loadError = nil
     }
 
-    func visibleItems(limit: Int = Self.defaultVisibleRowLimit) -> [CopyItem] {
+    func visibleItems(limit: Int = KeyboardDataSource.defaultVisibleRowLimit) -> [CopyItem] {
         Array(items.prefix(max(0, limit)))
     }
 
-    func search(_ query: String, limit: Int = Self.defaultVisibleRowLimit) -> [CopyItem] {
+    func search(_ query: String, limit: Int = KeyboardDataSource.defaultVisibleRowLimit) -> [CopyItem] {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedQuery.isEmpty else {
             return visibleItems(limit: limit)
