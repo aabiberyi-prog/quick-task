@@ -4,6 +4,14 @@ enum AppGroupStoreError: Error, Equatable {
     case unavailable(String)
 }
 
+enum QuickTaskAppGroup {
+    static let fallbackIdentifier = "group.com.local.quicktask"
+
+    static var identifier: String {
+        Bundle.main.object(forInfoDictionaryKey: "QuickTaskAppGroupIdentifier") as? String ?? fallbackIdentifier
+    }
+}
+
 final class AppGroupStore {
     private enum Keys {
         static let copyItems = "copyItems"
@@ -15,7 +23,7 @@ final class AppGroupStore {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(suiteName: String = "group.com.local.quicktask") {
+    init(suiteName: String = QuickTaskAppGroup.identifier) {
         self.suiteName = suiteName
         self.defaults = UserDefaults(suiteName: suiteName)
     }

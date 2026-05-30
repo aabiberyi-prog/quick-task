@@ -57,7 +57,7 @@ final class AppSettings: ObservableObject {
         !serverURL.isEmpty && !token.isEmpty
     }
 
-    init(defaults: UserDefaults = UserDefaults(suiteName: "group.com.local.quicktask") ?? .standard) {
+    init(defaults: UserDefaults = UserDefaults(suiteName: QuickTaskAppGroup.identifier) ?? .standard) {
         self.defaults = defaults
         self.serverURL = defaults.string(forKey: Keys.serverURL) ?? ""
         self.token = defaults.string(forKey: Keys.token) ?? ""

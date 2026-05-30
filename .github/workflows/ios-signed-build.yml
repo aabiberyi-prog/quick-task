@@ -1,0 +1,235 @@
+name: iOS Signed Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      export_method:
+        description: Xcode archive export method
+        required: true
+        default: debugging
+        type: choice
+        options:
+          - debugging
+          - release-testing
+          - app-store-connect
+
+jobs:
+  ios-signed-build:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Validate signing secrets
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_BUNDLE_ID: ${{ secrets.IOS_APP_BUNDLE_ID }}
+          IOS_KEYBOARD_BUNDLE_ID: ${{ secrets.IOS_KEYBOARD_BUNDLE_ID }}
+          IOS_APP_GROUP: ${{ secrets.IOS_APP_GROUP }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+
+          missing=0
+          for name in \
+            IOS_TEAM_ID \
+            IOS_APP_BUNDLE_ID \
+            IOS_KEYBOARD_BUNDLE_ID \
+            IOS_APP_GROUP \
+            IOS_CERTIFICATE_P12_BASE64 \
+            IOS_CERTIFICATE_PASSWORD \
+            IOS_APP_PROVISIONING_PROFILE_BASE64 \
+            IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64
+          do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required GitHub secret: $name"
+              missing=1
+            fi
+          done
+
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Install certificate and provisioning profiles
+        id: signing-assets
+        env:
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_BUNDLE_ID: ${{ secrets.IOS_APP_BUNDLE_ID }}
+          IOS_KEYBOARD_BUNDLE_ID: ${{ secrets.IOS_KEYBOARD_BUNDLE_ID }}
+          IOS_APP_GROUP: ${{ secrets.IOS_APP_GROUP }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_APP_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_APP_PROVISIONING_PROFILE_BASE64 }}
+          IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          KEYCHAIN_PATH="$RUNNER_TEMP/quicktask-signing.keychain-db"
+          CERTIFICATE_PATH="$RUNNER_TEMP/quicktask-signing.p12"
+          APP_PROFILE_PATH="$RUNNER_TEMP/quicktask-app.mobileprovision"
+          KEYBOARD_PROFILE_PATH="$RUNNER_TEMP/quicktask-keyboard.mobileprovision"
+          APP_PROFILE_PLIST="$RUNNER_TEMP/quicktask-app-profile.plist"
+          KEYBOARD_PROFILE_PLIST="$RUNNER_TEMP/quicktask-keyboard-profile.plist"
+          PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+
+          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 -D > "$CERTIFICATE_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
+          mkdir -p "$PROFILE_DIR"
+          printf '%s' "$IOS_APP_PROVISIONING_PROFILE_BASE64" | base64 -D > "$APP_PROFILE_PATH"
+          printf '%s' "$IOS_KEYBOARD_PROVISIONING_PROFILE_BASE64" | base64 -D > "$KEYBOARD_PROFILE_PATH"
+
+          security cms -D -i "$APP_PROFILE_PATH" > "$APP_PROFILE_PLIST"
+          security cms -D -i "$KEYBOARD_PROFILE_PATH" > "$KEYBOARD_PROFILE_PLIST"
+
+          validate_profile() {
+            local plist_path="$1"
+            local profile_path="$2"
+            local expected_bundle_id="$3"
+            local label="$4"
+
+            local app_identifier
+            app_identifier=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$plist_path")
+            if [[ "$app_identifier" != *".$expected_bundle_id" ]]; then
+              echo "::error::$label provisioning profile targets $app_identifier; expected bundle ID $expected_bundle_id"
+              exit 1
+            fi
+
+            if ! /usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.security.application-groups' "$plist_path" | grep -F "$IOS_APP_GROUP" >/dev/null; then
+              echo "::error::$label provisioning profile is missing App Group $IOS_APP_GROUP"
+              exit 1
+            fi
+
+            local uuid
+            uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$plist_path")
+            cp "$profile_path" "$PROFILE_DIR/$uuid.mobileprovision"
+          }
+
+          validate_profile "$APP_PROFILE_PLIST" "$APP_PROFILE_PATH" "$IOS_APP_BUNDLE_ID" "App"
+          validate_profile "$KEYBOARD_PROFILE_PLIST" "$KEYBOARD_PROFILE_PATH" "$IOS_KEYBOARD_BUNDLE_ID" "Keyboard"
+
+          APP_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$APP_PROFILE_PLIST")
+          KEYBOARD_PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$KEYBOARD_PROFILE_PLIST")
+
+          {
+            echo "app_profile_name=$APP_PROFILE_NAME"
+            echo "keyboard_profile_name=$KEYBOARD_PROFILE_NAME"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create signing configuration
+        env:
+          EXPORT_METHOD: ${{ inputs.export_method }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_BUNDLE_ID: ${{ secrets.IOS_APP_BUNDLE_ID }}
+          IOS_KEYBOARD_BUNDLE_ID: ${{ secrets.IOS_KEYBOARD_BUNDLE_ID }}
+          IOS_APP_GROUP: ${{ secrets.IOS_APP_GROUP }}
+          APP_PROFILE_NAME: ${{ steps.signing-assets.outputs.app_profile_name }}
+          KEYBOARD_PROFILE_NAME: ${{ steps.signing-assets.outputs.keyboard_profile_name }}
+        run: |
+          set -euo pipefail
+
+          case "$EXPORT_METHOD" in
+            debugging)
+              CODE_SIGN_IDENTITY="Apple Development"
+              ;;
+            release-testing|app-store-connect)
+              CODE_SIGN_IDENTITY="Apple Distribution"
+              ;;
+            *)
+              echo "::error::Unsupported export method: $EXPORT_METHOD"
+              exit 1
+              ;;
+          esac
+
+          cat > "$RUNNER_TEMP/QuickTaskSigning.xcconfig" <<EOF
+          DEVELOPMENT_TEAM = $IOS_TEAM_ID
+          CODE_SIGN_STYLE = Manual
+          CODE_SIGN_IDENTITY = $CODE_SIGN_IDENTITY
+          QUICKTASK_IOS_APP_BUNDLE_ID = $IOS_APP_BUNDLE_ID
+          QUICKTASK_IOS_KEYBOARD_BUNDLE_ID = $IOS_KEYBOARD_BUNDLE_ID
+          QUICKTASK_IOS_APP_GROUP = $IOS_APP_GROUP
+          QUICKTASK_IOS_APP_PROFILE = $APP_PROFILE_NAME
+          QUICKTASK_IOS_KEYBOARD_PROFILE = $KEYBOARD_PROFILE_NAME
+          EOF
+
+      - name: Archive signed iOS app
+        run: |
+          set -euo pipefail
+
+          xcodebuild archive \
+            -project ios/QuickTaskIOS/QuickTaskIOS.xcodeproj \
+            -scheme QuickTaskApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/QuickTaskApp.xcarchive" \
+            -xcconfig "$RUNNER_TEMP/QuickTaskSigning.xcconfig"
+
+      - name: Export signed IPA
+        env:
+          EXPORT_METHOD: ${{ inputs.export_method }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_APP_BUNDLE_ID: ${{ secrets.IOS_APP_BUNDLE_ID }}
+          IOS_KEYBOARD_BUNDLE_ID: ${{ secrets.IOS_KEYBOARD_BUNDLE_ID }}
+          APP_PROFILE_NAME: ${{ steps.signing-assets.outputs.app_profile_name }}
+          KEYBOARD_PROFILE_NAME: ${{ steps.signing-assets.outputs.keyboard_profile_name }}
+        run: |
+          set -euo pipefail
+
+          EXPORT_OPTIONS_PATH="$RUNNER_TEMP/ExportOptions.plist"
+          EXPORT_PATH="$RUNNER_TEMP/QuickTaskSignedExport"
+          export EXPORT_OPTIONS_PATH
+
+          python3 - <<'PY'
+          import os
+          import plistlib
+
+          export_options = {
+              "method": os.environ["EXPORT_METHOD"],
+              "signingStyle": "manual",
+              "teamID": os.environ["IOS_TEAM_ID"],
+              "provisioningProfiles": {
+                  os.environ["IOS_APP_BUNDLE_ID"]: os.environ["APP_PROFILE_NAME"],
+                  os.environ["IOS_KEYBOARD_BUNDLE_ID"]: os.environ["KEYBOARD_PROFILE_NAME"],
+              },
+              "stripSwiftSymbols": True,
+          }
+
+          with open(os.environ["EXPORT_OPTIONS_PATH"], "wb") as handle:
+              plistlib.dump(export_options, handle)
+          PY
+
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/QuickTaskApp.xcarchive" \
+            -exportPath "$EXPORT_PATH" \
+            -exportOptionsPlist "$EXPORT_OPTIONS_PATH"
+
+      - name: Upload signed artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: QuickTask-iOS-signed-${{ inputs.export_method }}
+          path: |
+            ${{ runner.temp }}/QuickTaskSignedExport/*.ipa
+            ${{ runner.temp }}/QuickTaskApp.xcarchive/dSYMs
+          if-no-files-found: error
+
+      - name: Clean signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/quicktask-signing.keychain-db" || true

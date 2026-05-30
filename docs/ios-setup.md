@@ -7,7 +7,8 @@ pairing them with the sync service, and validating the target apps.
 
 - TestFlight and long-term stable physical-device distribution require an Apple
   Developer Program membership. Development installs require a usable signing
-  configuration for the app and keyboard extension.
+  configuration for the app and keyboard extension. See
+  [iOS Signing](ios-signing.md) for the GitHub Actions signing setup.
 - A reachable QuickTask sync service with a public HTTPS base URL. For iOS,
   prefer a Cloudflare Tunnel or another trusted HTTPS endpoint instead of a
   plain HTTP LAN address.
@@ -18,6 +19,8 @@ pairing them with the sync service, and validating the target apps.
 
 Use one of these paths:
 
+- GitHub Actions signed build: configure the signing secrets, run `iOS Signed
+  Build`, then use the signed IPA artifact.
 - TestFlight: invite the device Apple ID, install TestFlight, then install the
   QuickTask build from the invitation.
 - Development install: open `ios/QuickTaskIOS/QuickTaskIOS.xcodeproj` in Xcode,

@@ -11,7 +11,7 @@ final class ImageCache {
     private let directoryURLProvider: (() throws -> URL)?
 
     init(
-        suiteName: String = "group.com.local.quicktask",
+        suiteName: String = QuickTaskAppGroup.identifier,
         fileManager: FileManager = .default,
         directoryURLProvider: (() throws -> URL)? = nil
     ) {
